@@ -111,8 +111,9 @@ mà không cần dựng file JSONL giả.
 Mỗi provider có một mục riêng trên khay / menu bar. Windows giữ thanh phần trăm
 và overlay trên taskbar theo phiên có phần trăm cao nhất trong các provider
 được chọn cho khay (hoặc các provider đang hiện nếu danh sách khay rỗng).
-Dock macOS chỉ hiện icon app: lúc khởi động xóa badge và thanh trạng thái,
-các lần cập nhật snapshot không ghi chỉ báo lên Dock. Xem ADR 0005.
+macOS dùng `ActivationPolicy::Accessory` lúc khởi động: app không hiện trên
+Dock, vẫn mở được widget và cấu hình qua menu bar. Các lần cập nhật snapshot
+không ghi chỉ báo lên Dock. Xem ADR 0005.
 
 ## Đọc thêm
 

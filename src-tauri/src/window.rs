@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "macos"))]
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 
@@ -23,16 +24,6 @@ const SAVE_THROTTLE: Duration = Duration::from_secs(1);
 /// Applies the stored window settings at startup.
 pub fn restore(window: &WebviewWindow, settings: &Settings) {
     let _ = window.set_always_on_top(settings.always_on_top);
-
-    // A single Dock icon cannot identify which provider a usage figure belongs to.
-    #[cfg(target_os = "macos")]
-    {
-        let _ = window.set_badge_count(None);
-        let _ = window.set_progress_bar(ProgressBarState {
-            status: Some(ProgressBarStatus::None),
-            progress: None,
-        });
-    }
 
     #[cfg(not(target_os = "macos"))]
     let _ = window.set_skip_taskbar(settings.skip_taskbar);

@@ -13,8 +13,8 @@ gỡ login item tên "Claude Usage"; xem [ADR 0005](docs/decisions/0005-nhieu-pr
 
 Chạy trên Windows và macOS. Không gọi mạng, mọi số đọc từ máy của bạn.
 
-Dock macOS chỉ giữ icon app, không số badge hay thanh trạng thái. Usage của
-từng provider nằm trong widget và menu bar. Windows vẫn có chỉ báo taskbar.
+Trên macOS, app ẩn khỏi Dock và chạy như tiện ích menu bar. Usage của từng
+provider nằm trong widget và menu bar; mở cấu hình hoặc thoát qua menu bar. Windows vẫn có chỉ báo taskbar.
 
 ## Nó hiện gì
 
@@ -182,7 +182,7 @@ việc đã đo nhưng chưa sửa: độ bao phủ bảng giá Claude chưa đ�
 Hai mục trước E10 vẫn chờ kiểm thực tế:
 
 - **CUW-052** menu bar chỉ có chữ; đã chốt bỏ icon, không còn chờ asset template.
-- **CUW-082** bản cài macOS: kiểm Dock không có badge/progress, mục giấu taskbar
+- **CUW-082** bản cài macOS: kiểm app không xuất hiện trên Dock, mục giấu taskbar
   không xuất hiện trên macOS, và cấu hình nằm trong
   `~/Library/Application Support/ai-usage-widget/`.
 

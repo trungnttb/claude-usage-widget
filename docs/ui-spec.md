@@ -46,7 +46,7 @@ Ràng buộc nền tảng đã xác minh, chi tiết trong `AGENTS.md`:
 |---|---|---|
 | Khay / menu bar | `set_title` **không chạy** → vẽ số vào icon 32×32, dải màu provider ở cạnh dưới | `set_title("CC 41")` hiện chữ thẳng, **không icon** |
 | Tooltip khi rê chuột | có | có |
-| Nút taskbar / Dock | `set_progress_bar` vẽ thanh theo % · `set_overlay_icon` gắn badge | Chỉ icon app, không số badge và không thanh trạng thái |
+| Nút taskbar / Dock | `set_progress_bar` vẽ thanh theo % · `set_overlay_icon` gắn badge | Ẩn hoàn toàn khỏi Dock (`ActivationPolicy::Accessory`) |
 
 Hai cách này loại nhau, không cộng vào nhau. Làm cả hai trên macOS thì con số
 hiện hai lần cạnh nhau — một lần theo màu mức, một lần theo màu chữ menu bar.
@@ -73,8 +73,8 @@ giá. Bỏ chọn hết provider thì còn một icon app trơn, để vẫn m�
   vẫn ghi tên provider.
 - Nút taskbar Windows hiện phần trăm phiên cao nhất trong các provider được
   chọn cho khay; nếu không chọn provider nào cho khay thì lấy trong các provider
-  đang hiện ở widget. Dock macOS chỉ giữ icon app, vì một con số hay thanh trạng
-  thái chung không cho biết thuộc provider nào.
+  đang hiện ở widget. App macOS ẩn khỏi Dock; widget và cấu hình vẫn mở được qua menu bar.
+  Menu bar là chỗ mở lại widget, mở cấu hình và thoát ứng dụng.
 
 Nhấn trái vào icon khay: hiện/ẩn cửa sổ nổi. Nhấn phải: menu gồm Mở cấu hình,
 Đọc lại ngay (đọc lại transcript của mọi provider, rồi chạy `/usage` nếu đang

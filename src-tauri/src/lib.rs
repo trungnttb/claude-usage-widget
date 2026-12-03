@@ -383,6 +383,11 @@ pub fn run() {
             _ => {}
         })
         .setup(|app| {
+            // A menu bar utility still needs activatable widget and settings windows.
+            #[cfg(target_os = "macos")]
+            app.handle()
+                .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+
             let settings_path =
                 settings::default_path().unwrap_or_else(|| PathBuf::from(settings::FILE_NAME));
             let (settings, migrated) =

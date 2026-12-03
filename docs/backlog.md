@@ -414,19 +414,19 @@ vẽ bitmap; `label()` trả nguyên con số.
 Đánh đổi đã biết: `set_title` là text trần nên màu mức (xanh/vàng/đỏ) không
 truyền được lên menu bar. Trên macOS màu mức chỉ còn ở widget.
 
-### CUW-053 · Chỉ báo taskbar Windows, Dock macOS chỉ giữ icon · done
+### CUW-053 · Chỉ báo taskbar Windows, ẩn Dock macOS · done
 
 Phụ thuộc: CUW-050
 
 Windows dùng `set_progress_bar` theo phần trăm và `set_overlay_icon`.
-Theo ADR 0005, Dock macOS không hiện số hay thanh trạng thái vì app có nhiều
-provider; lúc khởi động xóa badge và progress, không cập nhật theo snapshot.
+Theo ADR 0005, macOS dùng `ActivationPolicy::Accessory` lúc khởi động để ẩn
+app khỏi Dock. Widget và cửa sổ cấu hình vẫn dùng được qua menu bar.
 
 Nghiệm thu:
 - Giấu cửa sổ khỏi taskbar thì xóa thanh progress
 - Trên macOS, phần cập nhật usage lên taskbar không được biên dịch; khởi động
-  gọi xóa cả badge lẫn progress. Kiểm bằng build và các gate Rust; việc nhìn
-  Dock của bản cài thật nằm trong CUW-082.
+  đặt activation policy là Accessory. Kiểm bằng build và các gate Rust; việc
+  xác minh Dock, mở lại widget và cấu hình trên bản cài thật nằm trong CUW-082.
 
 ---
 
@@ -564,7 +564,7 @@ Chạy thật thì lộ ra một lỗi, đã sửa ở CUW-023: app đóng gói 
 
 Còn lại cần người mở app lên kiểm bằng mắt, không tự động được:
 - `set_title` hiện số trên menu bar (`tray.rs`)
-- Dock chỉ có icon app, không số badge và không thanh trạng thái (`window.rs`)
+- App không hiện trên Dock; menu bar vẫn mở lại widget và cấu hình được
 - Mục "giấu khỏi taskbar" phải biến mất khỏi cửa sổ cấu hình, vì
   `set_skip_taskbar` không chạy trên macOS
 - Đường lưu cấu hình `~/Library/Application Support/ai-usage-widget/`

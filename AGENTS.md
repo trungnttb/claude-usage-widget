@@ -122,9 +122,10 @@ machine.
   asset, not this one.
 - `TrayIcon::set_tooltip` works on Windows and macOS, not Linux.
 - `WebviewWindow::set_progress_bar` drives the Windows taskbar button and the
-  macOS Dock; on Linux it needs libunity. The app deliberately clears Dock
-  progress and badge at startup and never writes usage there: one app icon
-  cannot identify a provider. Usage stays in the widget and menu bar.
+  macOS Dock; on Linux it needs libunity. The app uses
+  `ActivationPolicy::Accessory` on macOS to hide from the Dock while keeping
+  widget and settings windows activatable. Usage stays in the widget and menu
+  bar; opening settings and quitting remain available from the menu bar.
 - `set_badge_count` is unsupported on Windows — use `set_overlay_icon`.
 - `set_skip_taskbar` is unsupported on macOS.
 - `claude -p "/usage" --output-format json` returns the limit text in `.result`,

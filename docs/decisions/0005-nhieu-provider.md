@@ -40,9 +40,10 @@ mức Codex đọc được thẳng từ file, không phải chạy lệnh nào 
    và hiện số trên khay. Provider không được chọn ở chỗ nào thì app không đọc
    file của nó.
 
-6. **Dock macOS chỉ giữ icon app.** Không hiện số badge hay thanh trạng thái:
-   một icon chung không thể chỉ rõ hạn mức thuộc provider nào. Số riêng vẫn
-   nằm trên menu bar và widget. Windows giữ chỉ báo taskbar hiện có.
+6. **Ẩn app khỏi Dock macOS.** Dùng `ActivationPolicy::Accessory` để app chạy
+   như tiện ích menu bar, vẫn mở được widget và cửa sổ cấu hình. Mỗi provider
+   có số riêng trên menu bar và widget; không cần một icon chung trên Dock.
+   Mở lại widget, mở cấu hình và thoát qua menu bar. Windows giữ chỉ báo taskbar.
 
 ## Không làm
 
@@ -64,5 +65,5 @@ mức Codex đọc được thẳng từ file, không phải chạy lệnh nào 
 - `Snapshot` đổi thành danh sách `providers`. Widget, khay, cảnh báo và thanh
   taskbar đều đi qua từng provider. Thanh taskbar Windows chỉ có một nút cho cả app, nên
   nó hiện phần trăm phiên cao nhất trong các provider được chọn cho khay; nếu
-  danh sách khay rỗng thì lấy trong các provider đang hiện. Dock macOS không
-  hiển thị usage.
+  danh sách khay rỗng thì lấy trong các provider đang hiện. App macOS không
+  xuất hiện trên Dock.
