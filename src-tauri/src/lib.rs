@@ -272,6 +272,10 @@ fn settings_title(app: &tauri::AppHandle) -> String {
 
 #[tauri::command]
 fn open_settings(app: tauri::AppHandle) {
+    // Undoes Cmd+H, which nothing else can without a Dock icon; see tray::show_widget.
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+
     if let Some(existing) = app.get_webview_window(SETTINGS_LABEL) {
         let _ = existing.show();
         let _ = existing.set_focus();

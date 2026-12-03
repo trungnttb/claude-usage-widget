@@ -533,7 +533,8 @@ fn explain_missing_limits(report: &str) -> LimitsError {
     if report.contains("Total cost:") {
         return LimitsError::new(LimitsErrorCode::NotLoggedIn);
     }
-    LimitsError::new(LimitsErrorCode::ReportChanged)
+    // Nothing matched, so the report itself is the only reading there is.
+    LimitsError::with_detail(LimitsErrorCode::ReportChanged, report.trim())
 }
 
 #[cfg(test)]
@@ -779,6 +780,10 @@ Usage:                 0 input, 0 output, 0 cache read, 0 cache write";
         assert_eq!(
             source.error().map(|e| e.code),
             Some(LimitsErrorCode::ReportChanged)
+        );
+        assert_eq!(
+            source.error().and_then(|e| e.detail.as_deref()),
+            Some("Your capacity looks great today!")
         );
     }
 

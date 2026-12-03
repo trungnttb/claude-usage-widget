@@ -35,7 +35,7 @@ Màu theo mức đã dùng: dưới 50% xanh, từ 50% đến dưới 80% vàng,
 ngang, icon khay, và thanh trên nút taskbar.
 
 Khi có mốc reset hợp lệ, widget đếm ngược mỗi giây. Nếu chưa parse được, vẫn
-hiện nguyên văn thời gian nguồn trả về kèm “chưa đọc được định dạng”. Nguồn không
+hiện nguyên văn thời gian nguồn trả về sau chữ “Reset:”. Nguồn không
 trả thời gian thì hiện “Chưa có thời gian reset”. Không dự đoán khi thiếu mốc.
 
 ## Khay hệ thống và taskbar
@@ -76,7 +76,9 @@ giá. Bỏ chọn hết provider thì còn một icon app trơn, để vẫn m�
   đang hiện ở widget. App macOS ẩn khỏi Dock; widget và cấu hình vẫn mở được qua menu bar.
   Menu bar là chỗ mở lại widget, mở cấu hình và thoát ứng dụng.
 
-Nhấn trái vào icon khay: hiện/ẩn cửa sổ nổi. Nhấn phải: menu gồm Mở cấu hình,
+Nhấn trái vào icon khay: hiện/ẩn cửa sổ nổi. Nhấn phải: menu gồm Hiện widget
+(luôn hiện, không đảo trạng thái; trên macOS app không có icon Dock nên đây là
+đường mở lại chắc chắn), Mở cấu hình,
 Đọc lại ngay (đọc lại transcript của mọi provider, rồi chạy `/usage` nếu đang
 bật), Thoát.
 

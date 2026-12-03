@@ -27,6 +27,7 @@ use crate::window::WIDGET_LABEL;
 /// The text currently shown on each icon, so an unchanged number costs no work.
 static LAST_LABELS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
+pub const SHOW_WIDGET: &str = "show-widget";
 pub const OPEN_SETTINGS: &str = "open-settings";
 pub const REFRESH_NOW: &str = "refresh-now";
 pub const QUIT: &str = "quit";
@@ -66,6 +67,7 @@ fn menu_for(app: &tauri::AppHandle, language: Language) -> tauri::Result<Menu<ta
     Menu::with_items(
         app,
         &[
+            &MenuItem::with_id(app, SHOW_WIDGET, words.show_widget, true, None::<&str>)?,
             &MenuItem::with_id(app, OPEN_SETTINGS, words.open_settings, true, None::<&str>)?,
             &MenuItem::with_id(app, REFRESH_NOW, words.refresh_now, true, None::<&str>)?,
             &MenuItem::with_id(app, QUIT, words.quit, true, None::<&str>)?,
@@ -119,6 +121,7 @@ fn create(app: &tauri::AppHandle, id: &str, language: Language) -> tauri::Result
         // only. The default on Windows would open the menu on both.
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            SHOW_WIDGET => show_widget(app),
             OPEN_SETTINGS => crate::open_settings_from_tray(app),
             REFRESH_NOW => crate::refresh_from_tray(app),
             QUIT => app.exit(0),
@@ -343,9 +346,25 @@ fn toggle_widget(app: &tauri::AppHandle) {
     if win.is_visible().unwrap_or(false) {
         let _ = win.hide();
     } else {
-        let _ = win.show();
-        let _ = win.set_focus();
+        show_widget(app);
     }
+}
+
+/// Brings the widget up regardless of its current state.
+///
+/// Without a Dock icon the menu is the only other way back to a hidden
+/// widget, so this does not depend on the left-click event arriving.
+pub fn show_widget(app: &tauri::AppHandle) {
+    let Some(win) = app.get_webview_window(WIDGET_LABEL) else {
+        return;
+    };
+    // Cmd+H hides the whole app, and showing a window does not undo that.
+    // Without a Dock icon nothing else would unhide it.
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ const STRINGS = {
     remaining: (duration) => `còn ${duration}`,
     resetting: "đang reset",
     resetUnknown: "Chưa có thời gian reset",
-    resetUnparsed: (text) => `Reset: ${text} (chưa đọc được định dạng)`,
+    resetUnparsed: (text) => `Reset: ${text}`,
     projected: (percent) => `theo nhịp hiện tại: ${percent}% khi reset`,
     runsOutAt: (clock) => `hết hạn mức lúc ${clock}`,
 
@@ -144,7 +144,7 @@ const STRINGS = {
     remaining: (duration) => `${duration} left`,
     resetting: "resetting",
     resetUnknown: "Reset time unavailable",
-    resetUnparsed: (text) => `Reset: ${text} (unrecognized format)`,
+    resetUnparsed: (text) => `Reset: ${text}`,
     projected: (percent) => `at this rate: ${percent}% by reset`,
     runsOutAt: (clock) => `runs out at ${clock}`,
 

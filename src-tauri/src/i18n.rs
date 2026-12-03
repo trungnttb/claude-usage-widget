@@ -8,6 +8,7 @@ use crate::settings::Language;
 
 /// Tray menu and notification wording.
 pub struct Strings {
+    pub show_widget: &'static str,
     pub open_settings: &'static str,
     pub refresh_now: &'static str,
     pub quit: &'static str,
@@ -28,6 +29,7 @@ pub struct Strings {
 }
 
 const VI: Strings = Strings {
+    show_widget: "Hiện widget",
     open_settings: "Mở cấu hình",
     refresh_now: "Đọc lại ngay",
     quit: "Thoát",
@@ -42,6 +44,7 @@ const VI: Strings = Strings {
 };
 
 const EN: Strings = Strings {
+    show_widget: "Show widget",
     open_settings: "Open settings",
     refresh_now: "Refresh now",
     quit: "Quit",
@@ -72,6 +75,7 @@ mod tests {
         let vi = strings(Language::Vi);
         let en = strings(Language::En);
         let pairs = [
+            (vi.show_widget, en.show_widget),
             (vi.open_settings, en.open_settings),
             (vi.refresh_now, en.refresh_now),
             (vi.quit, en.quit),

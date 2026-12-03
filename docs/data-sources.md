@@ -200,8 +200,9 @@ lưu riêng trong `src-tauri/tests/fixtures/usage-reset-macos.txt`.
 Không thể hứa parse mọi văn bản của phiên bản CLI tương lai. Ngày số mơ hồ như
 `03/04/2026`, múi giờ không biết, giờ DST lặp/không tồn tại và ngày không hợp lệ
 không được đoán. Khi đó `resetsAt` bằng 0, `resetUnparsed` giữ nguyên lời nguồn:
-widget hiện lời đó kèm ghi chú chưa đọc được định dạng, không tạo đếm ngược hoặc
-dự đoán giả. Nếu nguồn không có thời gian reset thì hiện “Chưa có thời gian reset”.
+widget hiện nguyên lời đó sau chữ “Reset:”, không tạo đếm ngược hoặc dự đoán giả.
+Nếu cả báo cáo không có dòng hạn mức nào khớp (`report-changed`), widget hiện
+nguyên văn báo cáo `/usage` dưới thông báo lỗi. Nếu nguồn không có thời gian reset thì hiện “Chưa có thời gian reset”.
 
 ### Lệnh này chạy trong shell nào
 

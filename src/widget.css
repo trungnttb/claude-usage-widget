@@ -232,4 +232,9 @@ body {
   font-size: 11px;
   opacity: 0.75;
   word-break: break-word;
+  /* A whole /usage report can land here; its line breaks carry the meaning,
+     and the widget grows to fit its content, so the height is capped. */
+  white-space: pre-wrap;
+  max-height: 14em;
+  overflow-y: auto;
 }

@@ -12,7 +12,7 @@ gỡ login item tên "Claude Usage"; xem [ADR 0005](docs/decisions/0005-nhieu-pr
 Chạy trên Windows và macOS. Không gọi mạng, mọi số đọc từ máy của bạn.
 
 Trên macOS, app ẩn khỏi Dock và chạy như tiện ích menu bar. Usage của từng
-provider nằm trong widget và menu bar; mở cấu hình hoặc thoát qua menu bar. Windows vẫn có chỉ báo taskbar.
+provider nằm trong widget và menu bar; hiện widget, mở cấu hình hoặc thoát qua menu bar. Windows vẫn có chỉ báo taskbar.
 
 ## Nó hiện gì
 
