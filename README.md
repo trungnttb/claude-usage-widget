@@ -1,5 +1,8 @@
 # AI Usage Widget
 
+> **Repo này đã chuyển sang [hoha-dev/ai-usage-widget](https://github.com/hoha-dev/ai-usage-widget).**
+> Các bản từ v0.2.0 trở đi chỉ phát hành ở đó; repo này chỉ còn để đọc.
+
 Widget nổi và icon khay hệ thống hiển thị song song mức dùng **Claude Code** và
 **Codex**: mỗi bên còn bao nhiêu phần trăm hạn mức, đã dùng bao nhiêu token, và
 riêng Claude thì số token đó quy ra bao nhiêu tiền theo giá API. Mỗi provider
