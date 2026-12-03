@@ -1,102 +1,109 @@
-# Claude Usage Widget
+# AI Usage Widget
 
-**English** · [Tiếng Việt](README.vi.md)
+Widget nổi và icon khay hệ thống hiển thị song song mức dùng **Claude Code** và
+**Codex**: mỗi bên còn bao nhiêu phần trăm hạn mức, đã dùng bao nhiêu token, và
+riêng Claude thì số token đó quy ra bao nhiêu tiền theo giá API. Mỗi provider
+một cột trong widget và một số riêng trên khay / menu bar (`CC 41  CX 22`, tiền
+tố đổi được). Provider nào hiện ở đâu do bạn chọn trong cấu hình.
 
-A floating widget and system tray icon that show your Claude Code usage: how
-much of your plan limit is left, and what your token traffic would cost at API
-prices.
+Tên cũ là *Claude Usage Widget*. Lần đầu chạy, bản mới copy cấu hình cũ sang và
+gỡ login item tên "Claude Usage"; xem [ADR 0005](docs/decisions/0005-nhieu-provider.md).
 
-Runs on Windows and macOS. Makes no network calls — every number is read from
-your own machine.
+Chạy trên Windows và macOS. Không gọi mạng, mọi số đọc từ máy của bạn.
 
-## What it shows
+Dock macOS chỉ giữ icon app, không số badge hay thanh trạng thái. Usage của
+từng provider nằm trong widget và menu bar. Windows vẫn có chỉ báo taskbar.
+
+## Nó hiện gì
+
+Ví dụ một cột Claude Code (Codex hiện token thay cho tiền):
 
 ```
 ┌──────────────────────────────────┐
-│  Session          41%            │
-│  ████████░░░░░░░░  1h52m left    │
-│  at this pace → 68% at reset     │
+│  Phiên 5 giờ      41%            │
+│  ████████░░░░░░░░  còn 1h52m     │
+│  theo nhịp hiện tại: 68% khi reset   │
 ├──────────────────────────────────┤
-│  Week (all)       23%  ███░░░░   │
-│  Week (Fable)     22%  ███░░░░   │
+│  Tuần · mọi model     23%  ███░░░░   │
+│  Tuần · Fable     22%  ███░░░░   │
 ├──────────────────────────────────┤
-│  Today        $85.31             │
-│  1.4× the 7-day average          │
+│  Hôm nay      $85.31             │
+│  gấp 1.4 lần trung bình 7 ngày   │
 │  ▁▂▅▃█▂▁▄▆▃▂▅█▃                  │
 └──────────────────────────────────┘
 ```
 
-The most useful line is the third one: it tells you where you are heading, not
-where you are. If your current pace would use up the limit before it resets,
-it states the time you will run out.
+Dòng hữu ích nhất là dòng thứ ba: nó không nói bạn đang ở đâu mà nói bạn sắp
+gặp gì. Nếu nhịp dùng hiện tại sẽ làm cạn hạn mức trước lúc reset, nó ghi thẳng
+thời điểm cạn.
 
-## What the dollar amount means
+## Số tiền nghĩa là gì
 
-It is **what that traffic would cost if it were billed at API prices**, not
-money taken from your account. On a subscription plan you spend limit, not
-money, so the two numbers differ. The app shows both and labels which is which.
+Là **số tiền nếu lưu lượng đó bị tính theo giá API**, không phải tiền bị trừ
+khỏi tài khoản. Với gói subscription thì thứ bị tiêu là hạn mức chứ không phải
+tiền, nên hai con số này khác nhau. App hiện cả hai và ghi rõ cái nào là cái nào.
 
-## Where the data comes from
+## Lấy dữ liệu từ đâu
 
-Two sources, both already on your machine:
+Ba nguồn, đều nằm sẵn trên máy:
 
-| Source | Provides | Read every |
+| Nguồn | Cho gì | Nhịp đọc |
 |---|---|---|
-| `~/.claude/projects/**/*.jsonl` | tokens, API-equivalent cost, split by project and model | 3 seconds |
-| `claude -p "/usage"` | session and weekly limit percentages | 3 minutes |
+| `~/.claude/projects/**/*.jsonl` | token Claude, tiền quy đổi, chia theo project và model | 3 giây |
+| `claude -p "/usage"` | phần trăm hạn mức phiên và tuần của Claude | 3 phút |
+| `~/.codex/sessions/**/rollout-*.jsonl` | token và phần trăm hạn mức Codex, tính tới lần chạy Codex gần nhất trên máy này | 3 giây |
 
-The `/usage` command does not call a model, so it costs no tokens — measured as
-`total_cost_usd: 0` and `num_turns: 0` in the JSON it returns.
+App không có bảng giá cho Codex nên mọi số của Codex là token.
 
-The app does **not** read `~/.claude/.credentials.json` and does **not** send
-anything anywhere. Rationale in
-[ADR 0003](docs/decisions/0003-khong-doc-credentials.md).
+Lệnh `/usage` không gọi model nên không tốn token — đo được `total_cost_usd: 0`
+và `num_turns: 0` trong chính JSON nó trả về.
 
-The app locates the `claude` binary itself instead of relying on the inherited
-`PATH` — an app launched from Finder on macOS does not get your terminal's
-`PATH`. If it still reports that `claude` cannot be found, run `which claude`
-and paste the path into the **Path to the `claude` command** field in the
-settings window. Rationale and the four lookup steps:
-[ADR 0004](docs/decisions/0004-tim-lenh-claude.md).
+App **không** đọc `~/.claude/.credentials.json` hay `~/.codex/auth.json`, và
+**không** gửi gì ra ngoài.
+Lý do trong [ADR 0003](docs/decisions/0003-khong-doc-credentials.md).
 
-## Development setup
+App tự tìm file `claude`, không dựa vào `PATH` thừa hưởng — app mở từ Finder
+trên macOS không nhận `PATH` của terminal. Nếu vẫn báo không tìm thấy thì chạy
+`which claude` rồi dán đường dẫn vào ô **Đường dẫn tới lệnh `claude`** trong cửa
+sổ cấu hình. Lý do và bốn lớp tìm kiếm: [ADR 0004](docs/decisions/0004-tim-lenh-claude.md).
 
-Install the Rust toolchain:
+## Cài để phát triển
+
+Cần Rust toolchain:
 
 ```bash
 winget install Rustlang.Rustup                                      # Windows
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh      # macOS
 ```
 
-Windows 11 ships with WebView2, so nothing else is needed. macOS uses the
-system WKWebView, also nothing to install, but the linker needs the Xcode
-Command Line Tools:
+Windows 11 đã có sẵn WebView2 nên không cần cài thêm. macOS dùng WKWebView của
+hệ thống, cũng không cần cài, nhưng cần Xcode Command Line Tools cho linker:
 
 ```bash
-xcode-select --install     # skip if already installed
+xcode-select --install     # bỏ qua nếu đã có
 ```
 
-Then:
+Sau đó:
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-Packaging: `npm run tauri build`. On macOS it produces a `.dmg`, on Windows an
-NSIS installer. Cross-compiling is not possible, and any target that does not
-belong to the current platform is skipped **without an error**.
+Đóng gói: `npm run tauri build`. Chạy trên macOS ra `.dmg`, chạy trên Windows ra
+installer NSIS. Không cross-compile được, và target không thuộc nền tảng đang
+chạy bị bỏ qua **không báo lỗi**.
 
-## Building when a proxy blocks GitHub
+## Build khi proxy chặn GitHub
 
-`npm run tauri build` downloads the NSIS toolset to package the installer.
-Behind a proxy that blocks `github.com` this step fails with
-`CONNECT proxy failed: 407`, even though `cargo` and `npm` themselves work.
+Trên Windows, `npm run tauri build` cần tải bộ NSIS về để đóng gói installer. Sau proxy chặn
+`github.com` thì bước này hỏng với `CONNECT proxy failed: 407`, dù bản thân
+`cargo` và `npm` vẫn chạy được.
 
-Workaround: fetch the two files some other way and put them where Tauri looks;
-it then skips the download.
+Cách chữa: lấy hai file bằng đường khác rồi đặt sẵn vào chỗ Tauri tìm, nó sẽ
+bỏ qua bước tải.
 
-| File | Source | SHA1 |
+| File | Lấy ở đâu | SHA1 |
 |---|---|---|
 | `nsis-3.11.zip` | `github.com/tauri-apps/binary-releases/releases/download/nsis-3.11/` | `EF7FF767E5CBD9EDD22ADD3A32C9B8F4500BB10D` |
 | `nsis_tauri_utils.dll` | `github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/` | `75197FEE3C6A814FE035788D1C34EAD39349B860` |
@@ -107,9 +114,8 @@ mkdir -p "$D" && unzip -q nsis-3.11.zip -d /tmp/nx && cp -r /tmp/nx/nsis-3.11/. 
 mkdir -p "$D/Plugins/x86-unicode" && cp nsis_tauri_utils.dll "$D/Plugins/x86-unicode/"
 ```
 
-Tauri checks exactly the paths below; **if one is missing it deletes the whole
-directory and downloads everything again**, so all of them must be in place
-before you run the build:
+Tauri kiểm đúng 13 đường dẫn dưới đây; **thiếu một cái là nó xoá cả thư mục rồi
+tải lại từ đầu**, nên phải đủ hết trước khi chạy build:
 
 ```
 makensis.exe                    Include/MUI2.nsh
@@ -122,69 +128,68 @@ Plugins/x86-unicode/            Include/WinMessages.nsh
                                 Include/Win/RestartManager.nsh
 ```
 
-Versions must match: the current Tauri CLI requires NSIS 3.11 and plugin
-v0.5.3; any other version is rejected by its SHA1.
+Phiên bản phải khớp: Tauri CLI hiện tại đòi NSIS 3.11 và plugin v0.5.3, bản khác
+sẽ bị từ chối theo SHA1.
 
-## Checks before committing
+## Kiểm tra trước khi commit
 
 ```bash
+cargo check --manifest-path src-tauri/Cargo.toml
 cargo fmt   --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test  --manifest-path src-tauri/Cargo.toml
 ```
 
-## Documentation
+## Tài liệu
 
-The design docs are written in Vietnamese.
-
-| File | Contents |
+| File | Nội dung |
 |---|---|
-| [docs/backlog.md](docs/backlog.md) | work queue, 35 items, each with acceptance criteria |
-| [docs/data-sources.md](docs/data-sources.md) | the two data sources, with real measurements |
-| [docs/architecture.md](docs/architecture.md) | architecture and data flow |
-| [docs/ui-spec.md](docs/ui-spec.md) | layout and settings |
-| [docs/decisions/](docs/decisions/) | why Tauri, why two sources, why tokens are never touched |
-| [AGENTS.md](AGENTS.md) | rules for AI agents working in this repo |
+| [docs/backlog.md](docs/backlog.md) | hàng đợi công việc, 45 mục, có tiêu chí nghiệm thu |
+| [docs/data-sources.md](docs/data-sources.md) | ba nguồn dữ liệu kèm số đo thật |
+| [docs/architecture.md](docs/architecture.md) | kiến trúc và luồng dữ liệu |
+| [docs/ui-spec.md](docs/ui-spec.md) | bố cục và các mục cấu hình |
+| [docs/decisions/](docs/decisions/) | vì sao chọn Tauri, lựa chọn nguồn dữ liệu, vì sao không đụng token |
+| [AGENTS.md](AGENTS.md) | quy tắc cho AI agent làm việc trong repo |
 
-## Measurements
+## Số đo thật
 
-Measured on release builds:
+Số đo lịch sử trên bản release trước khi thêm Codex và đổi tên app; không phải
+đo lại bản nhiều provider hiện tại:
 
 | | Windows 11 | macOS 15 ARM |
 |---|---|---|
-| Installer | 2.0 MB (NSIS) | 2.7 MB (`.dmg`) |
-| Binary size | 8.8 MB | 6.2 MB (Mach-O arm64) |
-| Clean rebuild | — | 2 min 7 s |
-| Idle RAM | 181 MB private (app 8.5 MB + 6 WebView2 processes) | not measured |
-| Scan of 98 MB of transcripts | 207 ms | not measured |
-| One `claude -p /usage` run | ~2.9 s, 0 tokens | ~2.9 s, 0 tokens |
+| Bản cài | 2.0 MB (NSIS) | 2.7 MB (`.dmg`) |
+| Kích thước binary | 8.8 MB | 6.2 MB (Mach-O arm64) |
+| Build lại từ đầu | — | 2 phút 7 giây |
+| RAM lúc rảnh | 181 MB private (app 8.5 MB + 6 tiến trình WebView2) | chưa đo |
+| Quét 98 MB transcript | 207 ms | chưa đo |
+| Một lần chạy `claude -p /usage` | ~2.9 giây, 0 token | ~2.9 giây, 0 token |
 
-The RAM figure is far higher than first expected and weakens the case for
-choosing Tauri — see [ADR 0001](docs/decisions/0001-tauri-thay-vi-electron.md),
-the addendum at the end of the file.
+Con số RAM cao hơn hẳn dự đoán ban đầu và làm lung lay lý do chọn Tauri — xem
+[ADR 0001](docs/decisions/0001-tauri-thay-vi-electron.md), phần bổ sung cuối file.
 
-## Status
+## Trạng thái
 
-33 of 35 items done. The macOS installer builds; nothing is blocking.
+38/45 mục xong. Phần nhiều provider (E10) đã có: nguồn Codex, widget nhiều cột,
+mỗi provider một icon khay, đổi tên. Còn chờ người kiểm trên máy thật: icon khay
+trên macOS và Windows (CUW-094), và nâng cấp từ bản cũ đang cài (CUW-096). Hai
+việc đã đo nhưng chưa sửa: độ bao phủ bảng giá Claude chưa được đo lại
+(CUW-097), và quét toàn bộ transcript Claude mất 3.7 giây trên 7997 file
+(CUW-098).
 
-Both remaining items are waiting for someone to open the app on macOS and
-check it by eye, not for code:
+Hai mục trước E10 vẫn chờ kiểm thực tế:
 
-- **CUW-052** menu bar text. The number showing twice is fixed; what remains is
-  settling the monochrome icon — the current app icon cannot be used as a
-  template image (its alpha channel is a solid square, so it would render as a
-  black box).
-- **CUW-082** macOS installer. Still to check: the badge on the Dock icon, that
-  the "Hide from the taskbar" option does not appear in settings, and that settings
-  are saved to `~/Library/Application Support/claude-usage-widget/`.
+- **CUW-052** menu bar chỉ có chữ; đã chốt bỏ icon, không còn chờ asset template.
+- **CUW-082** bản cài macOS: kiểm Dock không có badge/progress, mục giấu taskbar
+  không xuất hiện trên macOS, và cấu hình nằm trong
+  `~/Library/Application Support/ai-usage-widget/`.
 
-Three bugs that only showed up when actually running on macOS, all fixed: the
-`claude` command could not be found (CUW-023), the number showed twice in the
-menu bar (CUW-052), and the app asked for `Desktop`/`Music` access because a
-child process inherited `/` as its working directory (CUW-024).
+Ba lỗi chỉ lộ ra khi thực sự chạy trên macOS, đều đã sửa: không tìm được lệnh
+`claude` (CUW-023), số hiện hai lần trên menu bar (CUW-052), và app xin quyền
+`Desktop`/`Music` vì tiến trình con thừa hưởng cwd `/` (CUW-024).
 
-Details in [docs/backlog.md](docs/backlog.md).
+Chi tiết trong [docs/backlog.md](docs/backlog.md).
 
-## License
+## Giấy phép
 
 [MIT](LICENSE)

@@ -6,9 +6,11 @@ use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{LogicalSize, Manager, PhysicalPosition, WebviewWindow};
 
 use crate::settings::Settings;
+#[cfg(not(target_os = "macos"))]
 use crate::snapshot::Snapshot;
 #[cfg(windows)]
 use crate::tray_icon;
+#[cfg(not(target_os = "macos"))]
 use crate::tray_icon::Level;
 use crate::AppState;
 
@@ -21,6 +23,16 @@ const SAVE_THROTTLE: Duration = Duration::from_secs(1);
 /// Applies the stored window settings at startup.
 pub fn restore(window: &WebviewWindow, settings: &Settings) {
     let _ = window.set_always_on_top(settings.always_on_top);
+
+    // A single Dock icon cannot identify which provider a usage figure belongs to.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window.set_badge_count(None);
+        let _ = window.set_progress_bar(ProgressBarState {
+            status: Some(ProgressBarStatus::None),
+            progress: None,
+        });
+    }
 
     #[cfg(not(target_os = "macos"))]
     let _ = window.set_skip_taskbar(settings.skip_taskbar);
@@ -110,10 +122,15 @@ impl Default for PositionWriter {
     }
 }
 
-/// Shows the session percentage on the taskbar button, or the Dock icon.
+/// Shows a session percentage on the taskbar button outside macOS.
+///
+/// There is one button for the whole app, so it carries the highest session
+/// figure among the providers chosen for the tray — the one closest to running
+/// out — or among all of them when none is.
 ///
 /// Skipped entirely when the window is hidden from the taskbar: there is
 /// nothing for the indicator to appear on, so the calls would be waste.
+#[cfg(not(target_os = "macos"))]
 pub fn update_taskbar(window: &WebviewWindow, snapshot: &Snapshot, settings: &Settings) {
     if settings.skip_taskbar {
         let _ = window.set_progress_bar(ProgressBarState {
@@ -124,10 +141,14 @@ pub fn update_taskbar(window: &WebviewWindow, snapshot: &Snapshot, settings: &Se
     }
 
     let percent = snapshot
-        .limits
-        .as_ref()
-        .and_then(|limits| limits.session.as_ref())
-        .map(|session| session.percent_used);
+        .providers
+        .iter()
+        .filter(|provider| {
+            settings.tray_providers.is_empty() || settings.tray_providers.contains(&provider.id)
+        })
+        .filter_map(|provider| provider.limits.as_ref()?.session.as_ref())
+        .map(|session| session.percent_used)
+        .max_by(f64::total_cmp);
 
     let Some(percent) = percent else {
         let _ = window.set_progress_bar(ProgressBarState {

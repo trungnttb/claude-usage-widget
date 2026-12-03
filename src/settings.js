@@ -1,5 +1,5 @@
 const { core } = window.__TAURI__;
-const { stringsFor } = window.CUW_STRINGS;
+const { stringsFor, PROVIDER_NAMES } = window.USAGE_STRINGS;
 
 const form = document.getElementById("form");
 const savedNote = document.getElementById("saved");
@@ -17,6 +17,15 @@ const CARD_KEYS = [
   "topProject",
   "currentSession",
 ];
+
+/** Provider ids, in the order the widget and the tray show them. */
+const PROVIDERS = ["claude", "codex"];
+
+/** The two lists a provider can be ticked into, keyed by settings field. */
+const PROVIDER_LISTS = {
+  widgetProviders: "widget-providers",
+  trayProviders: "tray-providers",
+};
 
 let settings = null;
 let t = stringsFor("vi").settings;
@@ -36,6 +45,44 @@ function buildCardToggles() {
   }
 }
 
+/** Product names are not translated, so these rows carry them directly. */
+function buildProviderToggles() {
+  for (const [field, containerId] of Object.entries(PROVIDER_LISTS)) {
+    const container = document.getElementById(containerId);
+    for (const id of PROVIDERS) {
+      const row = document.createElement("label");
+      row.className = "check";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.name = `${field}.${id}`;
+      const text = document.createElement("span");
+      text.textContent = PROVIDER_NAMES[id];
+      row.append(input, text);
+      container.append(row);
+    }
+  }
+}
+
+/** One text box per provider for the text put before its menu bar number. */
+function buildPrefixFields() {
+  const container = document.getElementById("tray-prefixes");
+  for (const id of PROVIDERS) {
+    const row = document.createElement("label");
+    row.className = "field";
+    const text = document.createElement("span");
+    text.textContent = PROVIDER_NAMES[id];
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = `prefix.${id}`;
+    // Same limit the backend applies, so the box never holds more than is kept.
+    input.maxLength = 8;
+    input.spellcheck = false;
+    input.className = "short";
+    row.append(text, input);
+    container.append(row);
+  }
+}
+
 /**
  * Fills every element carrying a wording key.
  *
@@ -43,7 +90,7 @@ function buildCardToggles() {
  * rewrites the window in place instead of rebuilding it.
  */
 function applyWording() {
-  document.title = `Claude Usage — ${t.title}`;
+  document.title = `AI Usage — ${t.title}`;
   for (const node of document.querySelectorAll("[data-i18n]")) {
     node.textContent = t[node.dataset.i18n] ?? node.dataset.i18n;
   }
@@ -55,6 +102,15 @@ function applyWording() {
 function fill() {
   form.language.value = settings.language;
   form.trayMetric.value = settings.trayMetric;
+  form.layout.value = settings.layout;
+  for (const id of PROVIDERS) {
+    form[`prefix.${id}`].value = settings.trayPrefixes[id] ?? "";
+  }
+  for (const field of Object.keys(PROVIDER_LISTS)) {
+    for (const id of PROVIDERS) {
+      form[`${field}.${id}`].checked = settings[field].includes(id);
+    }
+  }
   form.currencyCode.value = settings.currency.code;
   form.vndRate.value = settings.currency.vndRate;
   form.usageEnabled.checked = settings.usageEnabled;
@@ -89,6 +145,14 @@ function collect() {
     ...settings,
     language: form.language.value,
     trayMetric: form.trayMetric.value,
+    layout: form.layout.value,
+    trayPrefixes: Object.fromEntries(
+      PROVIDERS.map((id) => [id, form[`prefix.${id}`].value]),
+    ),
+    widgetProviders: PROVIDERS.filter(
+      (id) => form[`widgetProviders.${id}`].checked,
+    ),
+    trayProviders: PROVIDERS.filter((id) => form[`trayProviders.${id}`].checked),
     currency: {
       code: form.currencyCode.value,
       vndRate: Number(form.vndRate.value) || settings.currency.vndRate,
@@ -135,6 +199,8 @@ function scheduleSave() {
 }
 
 async function main() {
+  buildProviderToggles();
+  buildPrefixFields();
   buildCardToggles();
   useSettings(await core.invoke("get_settings"));
   fill();

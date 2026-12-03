@@ -7,7 +7,7 @@ là không có backlog.
 Trạng thái: `todo` · `doing` · `done` · `blocked`
 
 Cổng nghiệm thu chung cho mọi mục, phải chạy thật:
-`cargo fmt --check` · `cargo clippy -- -D warnings` · `cargo test`
+`cargo fmt --check` · `cargo check` · `cargo clippy --all-targets -- -D warnings` · `cargo test`
 
 ---
 
@@ -17,23 +17,25 @@ Cổng nghiệm thu chung cho mọi mục, phải chạy thật:
 |---|---|---|
 | E1 Nền móng | 3 | 3 |
 | E2 Nguồn transcript | 5 | 5 |
-| E3 Nguồn `/usage` | 5 | 5 |
+| E3 Nguồn `/usage` | 6 | 6 |
 | E4 Dự đoán | 1 | 1 |
 | E5 Giao diện widget | 6 | 6 |
 | E6 Khay và taskbar | 4 | 5 |
 | E7 Cấu hình | 5 | 5 |
 | E8 Cảnh báo | 1 | 1 |
 | E9 Đóng gói | 3 | 4 |
-| **Tổng** | **33** | **35** |
+| E10 Nhiều provider | 5 | 9 |
+| **Tổng** | **39** | **45** |
 
-Gate chạy lần gần nhất trên toàn repo, trên macOS 15 ARM: `cargo fmt --check`
-sạch · `cargo clippy --all-targets -- -D warnings` 0 cảnh báo · `cargo test`
-130/130 pass. 4 mục `ignored` là chủ ý: 2 mục in ra cho người xem, 2 mục gọi CLI
-thật. Một mục nữa chỉ chạy ngoài macOS (`the_icon_takes_only_what_it_can_draw`)
-và đã chạy riêng trong cấu hình đó.
+Gate chạy lần gần nhất trên toàn repo, trên macOS ARM, ngày 2026-12-03:
+`cargo fmt --check` sạch · `cargo check` đạt · `cargo clippy --all-targets -- -D warnings` 0 cảnh
+báo · `cargo test` 171/171 pass. 5 mục `ignored` là chủ ý: 2 mục in ra cho người
+xem, 3 mục đọc dữ liệu thật hoặc gọi CLI thật. Các mục chỉ chạy ngoài macOS
+trong `tray.rs` đã chạy riêng bằng cách bỏ gate `cfg`: 22/22 pass.
 
-Hai mục `doing` còn lại đều chờ người mở app trên macOS xem bằng mắt, không phải
-chờ code.
+Bốn mục `doing` còn lại: CUW-052, CUW-082, CUW-094 và CUW-096, cần kiểm giao
+diện thực tế trên macOS/Windows hoặc nâng cấp từ bản cài cũ. Hai mục `todo` là
+CUW-097 và CUW-098.
 
 ---
 
@@ -65,7 +67,8 @@ Nghiệm thu:
 
 Phụ thuộc: CUW-002, CUW-014, CUW-030, CUW-060
 
-Nối hai nguồn vào một `Snapshot`. Hai luồng độc lập, mỗi luồng nhịp riêng, cùng
+Nối ba nguồn vào một `Snapshot` (ban đầu hai nguồn Claude, E10 thêm Codex).
+Hai luồng độc lập, mỗi luồng nhịp riêng, cùng
 dựng lại snapshot và phát sự kiện xuống giao diện.
 
 Mục này thêm vào sau khi đã dựng xong E2 và E3. Lúc lập backlog ban đầu bỏ sót
@@ -107,7 +110,8 @@ Nghiệm thu:
 - Trên fixture có bản ghi lặp, số sau khử đúng như mong đợi
 - Dòng JSON hỏng bị bỏ qua, không làm dừng cả lần quét
 - Bản ghi model tổng hợp không tính vào tiền
-- Quét toàn bộ thư mục thật dưới 1 giây
+- Quét toàn bộ thư mục thật dưới 1 giây (đạt trên tập cũ; tập 7997 file hiện
+  không đạt, theo dõi hồi quy tại CUW-098)
 
 ### CUW-012 · Đọc theo kiểu ghi thêm · done
 
@@ -178,7 +182,7 @@ Nghiệm thu:
 
 Phụ thuộc: CUW-021
 
-Giữ lần đọc thành công gần nhất kèm thời điểm. Ba trạng thái theo `docs/ui-spec.md`.
+Giữ lần đọc thành công gần nhất kèm thời điểm. Trạng thái lỗi và số cũ theo `docs/ui-spec.md`.
 
 Nghiệm thu:
 - Lần chạy hỏng không xóa số đọc được trước đó
@@ -233,6 +237,26 @@ Nghiệm thu:
 Còn tồn: mỗi lần poll CLI vẫn ghi một session file ~2.4 KB vào
 `~/.claude/projects/`. Nhịp mặc định 180s ra khoảng 480 file mỗi ngày, và chúng
 nằm đúng trong thư mục mà scanner của app đang duyệt. Chưa xử lý.
+
+---
+
+### CUW-025 · Đọc reset qua các định dạng và múi giờ · done
+
+Phụ thuộc: CUW-021
+
+Output thật ngày 2026-12-03 dùng `Dec 3 at 2:40pm (Asia/Saigon)`. Parser cũ
+chỉ nhận dấu phẩy nên phần trăm có, đếm ngược không có. Tách parser ngày giờ
+sang `usage_reset.rs`, dùng regex nhận cấu trúc và chrono/chrono-tz kiểm ngày,
+giờ, offset, IANA và DST. Danh sách định dạng và giới hạn ở `data-sources.md`.
+
+Nghiệm thu:
+- Fixture giả lập theo định dạng thật trả đúng 15:25 và 18:00 ngày 2026-12-03, UTC+7
+- Giữ format cũ; test format mới, giờ 12/24 giờ, ISO, thời gian tương đối,
+  giao năm/ngày, múi giờ khác máy và DST
+- Không đoán ngày mơ hồ hoặc múi giờ lạ; giữ lời nguồn trong `resetUnparsed`
+- Widget hiện đếm ngược khi parse được, hiện lời nguồn khi chưa parse được,
+  và báo chưa có thời gian nếu nguồn thiếu; không âm thầm ẩn dòng
+- Bộ test parser chạy với múi giờ máy mặc định, UTC và America/New_York
 
 ---
 
@@ -297,7 +321,8 @@ Tỉ lệ model, cache hit rate, project tốn nhất, phiên đang chạy.
 
 Phụ thuộc: CUW-041, CUW-022
 
-Ba trạng thái trong `docs/ui-spec.md`: không đọc được, số đã cũ, giá ước lượng.
+Các trạng thái Claude trong `docs/ui-spec.md`: không đọc được, số đã cũ, giá
+ước lượng. E10 thêm trạng thái riêng cho Codex và provider chưa có dữ liệu.
 
 Nghiệm thu:
 - Không bao giờ hiện số cũ mà trông như số mới
@@ -387,17 +412,21 @@ Kéo theo: giới hạn 3 ký tự (`MAX_GLYPHS`) là ràng buộc của bitmap 
 vẽ bitmap; `label()` trả nguyên con số.
 
 Đánh đổi đã biết: `set_title` là text trần nên màu mức (xanh/vàng/đỏ) không
-truyền được lên menu bar. Màu mức giờ chỉ còn ở widget và badge trên Dock.
+truyền được lên menu bar. Trên macOS màu mức chỉ còn ở widget.
 
-### CUW-053 · Chỉ báo trên taskbar và Dock · done
+### CUW-053 · Chỉ báo taskbar Windows, Dock macOS chỉ giữ icon · done
 
 Phụ thuộc: CUW-050
 
-`set_progress_bar` theo phần trăm. Windows thêm `set_overlay_icon`, macOS thêm
-`set_badge_count`.
+Windows dùng `set_progress_bar` theo phần trăm và `set_overlay_icon`.
+Theo ADR 0005, Dock macOS không hiện số hay thanh trạng thái vì app có nhiều
+provider; lúc khởi động xóa badge và progress, không cập nhật theo snapshot.
 
 Nghiệm thu:
-- Giấu cửa sổ khỏi taskbar thì tắt luôn phần này, không gọi API vô ích
+- Giấu cửa sổ khỏi taskbar thì xóa thanh progress
+- Trên macOS, phần cập nhật usage lên taskbar không được biên dịch; khởi động
+  gọi xóa cả badge lẫn progress. Kiểm bằng build và các gate Rust; việc nhìn
+  Dock của bản cài thật nằm trong CUW-082.
 
 ---
 
@@ -499,7 +528,9 @@ Phụ thuộc: CUW-051, CUW-062
 
 Đo được: installer **2.0 MB**, exe bên trong 8.8 MB (NSIS nén LZMA).
 
-Nằm ở `src-tauri/target/release/bundle/nsis/Claude Usage_0.1.0_x64-setup.exe`.
+Bản đo cũ: `src-tauri/target/release/bundle/nsis/Claude Usage_0.1.0_x64-setup.exe`.
+Sau đổi tên, đường đầu ra là `bundle/nsis/AI Usage_0.1.0_x64-setup.exe`;
+chưa build lại trên Windows trong lần rà này.
 
 Còn lại cần người kiểm: cài lên máy chưa có Rust.
 
@@ -510,9 +541,13 @@ Cách dựng sau proxy chặn: xem `README.md`, mục "Build khi proxy chặn Gi
 
 Phụ thuộc: CUW-052, CUW-062
 
-Hết chặn: đã có máy macOS (macOS 15, ARM). `npm run tauri build` chạy được,
+Số đo trước E10 trên macOS 15 ARM: `npm run tauri build` chạy được,
 mất 2 phút 7 giây, ra `bundle/dmg/Claude Usage_0.1.0_aarch64.dmg` 2.7 MB, binary
 bên trong 6.2 MB Mach-O arm64.
+
+Build lại ngày 2026-12-03 sau khi bỏ chỉ báo Dock: thành công, đầu ra
+`bundle/dmg/AI Usage_0.1.0_aarch64.dmg`, 2 739 207 byte. Đã kiểm thời điểm file
+11:54:24 theo giờ máy; chưa mở bản cài để xác minh Dock bằng mắt.
 
 Hai điều khác Windows, đã đo:
 - Target `nsis` trong `tauri.conf.json` bị bỏ qua im lặng khi build trên macOS,
@@ -529,15 +564,118 @@ Chạy thật thì lộ ra một lỗi, đã sửa ở CUW-023: app đóng gói 
 
 Còn lại cần người mở app lên kiểm bằng mắt, không tự động được:
 - `set_title` hiện số trên menu bar (`tray.rs`)
-- `set_badge_count` hiện số trên icon Dock (`window.rs`)
+- Dock chỉ có icon app, không số badge và không thanh trạng thái (`window.rs`)
 - Mục "giấu khỏi taskbar" phải biến mất khỏi cửa sổ cấu hình, vì
   `set_skip_taskbar` không chạy trên macOS
-- Đường lưu cấu hình `~/Library/Application Support/claude-usage-widget/`
+- Đường lưu cấu hình `~/Library/Application Support/ai-usage-widget/`
+  (tên cũ `claude-usage-widget/`, kiểm chuyển cấu hình ở CUW-096)
 
-Bốn mục này chưa kiểm được từ phiên làm việc dòng lệnh: mở app GUI bằng `open`
+Trong lần kiểm trước, bốn mục này chưa kiểm được từ phiên làm việc dòng lệnh: mở app GUI bằng `open`
 từ đây trả về `_LSOpenURLsWithCompletionHandler() failed with error -10669`,
 tức phiên shell này không nói chuyện được với LaunchServices của user.
 
 ### CUW-083 · Mở cùng hệ điều hành · done
 
 Phụ thuộc: CUW-060
+
+---
+
+## E10 — Nhiều provider
+
+Lý do và các lựa chọn đã chốt: ADR 0005. Số đo của nguồn Codex: `docs/data-sources.md`,
+Nguồn 3.
+
+### CUW-090 · Đọc phần mới ghi thêm, dùng chung cho mọi nguồn · done
+
+Tách phần đọc file JSONL theo offset ra `tail.rs`, để parser Claude và parser
+Codex cùng dùng. File bị ghi đè ngắn hơn thì đọc lại từ đầu và báo `restarted`;
+file bị xóa được báo đúng một lần.
+
+Nghiệm thu:
+- Toàn bộ test cũ của `transcript.rs` vẫn pass sau khi chuyển sang `tail.rs`
+
+### CUW-091 · Nguồn Codex · done
+
+Phụ thuộc: CUW-090
+
+`codex.rs` đọc `~/.codex/sessions` (hoặc `$CODEX_HOME/sessions`). Chỉ parse dòng
+`session_meta`, `turn_context`, `token_count`; dòng hội thoại bị lọc trước khi
+tới serde.
+
+Nghiệm thu:
+- Cộng các lần trả lời ra đúng tổng của thread: trên dữ liệu thật 85 090 378
+  token, khớp với cách cộng bằng `jq` độc lập
+- Event lặp lại tổng trước đó không bị đếm; file đọc lại từ đầu không bị đếm
+  hai lần
+- Cửa sổ hạn mức xếp theo độ dài, không theo vị trí `primary`/`secondary`
+- Khối hạn mức rỗng không đè lên bản đọc thật; cửa sổ đã qua reset hiện 0%
+- Quét toàn bộ 170 file dưới 1 giây (đo được 117 ms, bản release)
+
+### CUW-092 · `Snapshot` gồm nhiều provider · done
+
+Phụ thuộc: CUW-091
+
+`Snapshot.providers`, mỗi mục là một `ProviderSnapshot`. Provider không có giá
+thì so sánh 7 ngày bằng token, sắp model và project theo token. Độ dài cửa sổ
+dự đoán lấy từ `window_seconds` khi nguồn có ghi. Cảnh báo tính riêng từng
+provider, tiêu đề thông báo có tên provider.
+
+### CUW-093 · Widget hiện các provider song song · done
+
+Phụ thuộc: CUW-092
+
+Mỗi provider một cột 260 px, đặt cạnh nhau hoặc trên dưới tùy cấu hình. Codex
+hiện token thay cho tiền. Máy chưa có dữ liệu của provider nào thì cột đó chỉ
+ghi một dòng.
+
+Đã kiểm bằng Chrome headless với snapshot giả (không phải app thật): hai bố cục,
+hai ngôn ngữ, không lỗi JS, trang cấu hình rộng 380 px không bị tràn.
+
+### CUW-094 · Mỗi provider một icon khay, tiền tố đặt được · doing
+
+Phụ thuộc: CUW-092, CUW-095
+
+Một icon cho mỗi provider được chọn, mỗi icon một số. macOS: chữ là
+`<tiền tố> <số>`, tiền tố đặt trong cấu hình (mặc định `CC`, `CX`, tối đa 8 ký
+tự, xóa trống thì chỉ hiện số). Windows: dải màu provider ở cạnh dưới icon, bỏ
+dải khi chèn vào sẽ làm chữ nhỏ đi. Bỏ chọn hết thì còn một icon trơn.
+
+Còn thiếu: chưa ai nhìn tận mắt trên máy thật. Đã chạy app bằng HOME tạm, log
+cho thấy cả hai provider có số, nhưng không chụp được màn hình (`screencapture`
+báo `could not create image from display`). Cần kiểm:
+- macOS: hai mục `CC …` và `CX …` nằm cạnh nhau, Claude bên trái
+- Đổi danh sách provider trong cấu hình thì icon xuất hiện / biến mất ngay
+- Windows: dải màu đọc được trên nền sáng và nền tối
+
+### CUW-095 · Cấu hình chọn provider · done
+
+Hai danh sách độc lập: hiện trong widget, hiện trên khay. Cách xếp cột. Tiền tố
+menu bar. Tên provider lạ do bản mới hơn ghi vào file cấu hình bị bỏ qua, không
+làm mất cả file.
+
+### CUW-096 · Đổi tên thành AI Usage · doing
+
+Đổi `productName`, `identifier` (`dev.local.ai-usage-widget`), tên crate, thư mục
+cấu hình. Lần đầu chạy copy cấu hình từ `claude-usage-widget/` sang
+`ai-usage-widget/` (giữ nguyên file cũ) và gỡ login item tên "Claude Usage".
+
+Đã có test cho phần copy cấu hình. Còn thiếu: chạy bản cài mới trên một máy đang
+có bản cũ, kiểm rằng cấu hình được mang sang, `~/Library/LaunchAgents/Claude
+Usage.plist` bị gỡ, và nếu đã bật mở cùng hệ điều hành thì có `AI Usage.plist`.
+Việc này sửa trạng thái thật của máy nên để người dùng làm khi cài.
+
+### CUW-097 · Bảng giá Claude thiếu các model đang dùng · todo
+
+Đo ngày 2026-12-03 trên `~/.claude/projects`: 6722/6722 bản ghi bị tính giá theo
+mức dự phòng (cờ `has_estimated_pricing`), tức là không model nào trong
+transcript có trong `pricing.rs`. Đo trên cả commit trước khi làm E10, cùng kết
+quả, nên không phải do E10. Chưa kiểm những model id nào đang thiếu và chưa đo lại độ bao phủ
+trên dữ liệu thật; chưa đủ bằng chứng để đóng mục này.
+
+### CUW-098 · Quét transcript Claude mất hơn giới hạn 1 giây · todo
+
+Đo ngày 2026-12-03, bản release: 7997 file, 3.72 giây trên commit trước E10,
+3.87 giây sau E10. Test `real_directory_scans_within_the_refresh_interval` fail ở
+cả hai. Số đo cũ trong `docs/data-sources.md` là 126 file, 207 ms. Chưa tìm
+nguyên nhân; số file tăng gấp 63 lần là điều đã thấy, chưa phải nguyên nhân đã
+kiểm.

@@ -13,15 +13,21 @@ pub const WEEK_WINDOW: i64 = 7 * 24 * 60 * 60;
 const MIN_ELAPSED_SECONDS: i64 = 10 * 60;
 
 /// Fills in the forecast on every window that has one.
+///
+/// A window that states its own length is measured over that; Claude's report
+/// does not, so its windows fall back to the length their slot implies.
 pub fn apply(limits: &mut Limits, now: i64) {
     if let Some(window) = limits.session.as_mut() {
-        window.forecast = forecast(window, SESSION_WINDOW, now);
+        let length = window.window_seconds.unwrap_or(SESSION_WINDOW);
+        window.forecast = forecast(window, length, now);
     }
     if let Some(window) = limits.week_all.as_mut() {
-        window.forecast = forecast(window, WEEK_WINDOW, now);
+        let length = window.window_seconds.unwrap_or(WEEK_WINDOW);
+        window.forecast = forecast(window, length, now);
     }
     if let Some(named) = limits.week_model.as_mut() {
-        named.window.forecast = forecast(&named.window, WEEK_WINDOW, now);
+        let length = named.window.window_seconds.unwrap_or(WEEK_WINDOW);
+        named.window.forecast = forecast(&named.window, length, now);
     }
 }
 
@@ -65,6 +71,8 @@ mod tests {
         Window {
             percent_used: percent,
             resets_at: now + until_reset,
+            reset_unparsed: None,
+            window_seconds: None,
             forecast: None,
         }
     }
@@ -136,6 +144,22 @@ mod tests {
         let half = WEEK_WINDOW / 2;
         let result = forecast(&window(30.0, half, NOW), WEEK_WINDOW, NOW).expect("forecast");
         assert!((result.projected_percent - 60.0).abs() < 1e-9);
+    }
+
+    /// A one-hour window half gone at 50% is on pace; measured as a five-hour
+    /// one it would look nearly unused.
+    #[test]
+    fn a_window_that_states_its_length_is_measured_over_it() {
+        let mut limits = Limits {
+            session: Some(Window {
+                window_seconds: Some(3600),
+                ..window(50.0, 1800, NOW)
+            }),
+            ..Default::default()
+        };
+        apply(&mut limits, NOW);
+        let projected = limits.session.unwrap().forecast.unwrap().projected_percent;
+        assert!((projected - 100.0).abs() < 1e-9);
     }
 
     #[test]

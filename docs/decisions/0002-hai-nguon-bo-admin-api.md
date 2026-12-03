@@ -2,6 +2,9 @@
 
 Ngày: 2026-09-10 · Trạng thái: đã chốt
 
+Phạm vi quyết định này là Claude Code. Từ ADR 0005, app thêm nguồn JSONL của
+Codex; Claude chỉ được đọc khi được chọn hiện trong widget hoặc khay.
+
 ## Bối cảnh
 
 Ban đầu định ba nguồn: transcript local, `claude -p "/usage"`, và Usage & Cost

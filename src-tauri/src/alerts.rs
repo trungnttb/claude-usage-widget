@@ -2,11 +2,12 @@
 
 use std::collections::HashMap;
 
+use crate::provider::ProviderId;
 use crate::settings::Settings;
 use crate::snapshot::{Snapshot, Window};
 
 /// Which limit crossed its threshold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AlertWindow {
     Session,
     Week,
@@ -16,6 +17,7 @@ pub enum AlertWindow {
 /// the wording is chosen later, in whichever language the user picked.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Alert {
+    pub provider: ProviderId,
     pub window: AlertWindow,
     pub percent: f64,
     /// True when the current rate reaches the limit before the reset.
@@ -24,11 +26,11 @@ pub struct Alert {
 
 /// Remembers which windows have already been announced.
 ///
-/// Keyed by the window's reset time, so a fresh window is a fresh chance to
-/// warn while the current one only ever warns once.
+/// Keyed by provider and window, holding the window's reset time, so a fresh
+/// window is a fresh chance to warn while the current one only ever warns once.
 #[derive(Default)]
 pub struct Alerts {
-    announced: HashMap<&'static str, i64>,
+    announced: HashMap<(ProviderId, AlertWindow), i64>,
     /// The first snapshot only records where things stand.
     primed: bool,
 }
@@ -41,34 +43,39 @@ impl Alerts {
     /// Returns what to notify about, and records it as announced.
     pub fn check(&mut self, snapshot: &Snapshot, settings: &Settings) -> Vec<Alert> {
         let mut alerts = Vec::new();
-        let Some(limits) = &snapshot.limits else {
-            return alerts;
-        };
 
-        let candidates: [(&'static str, AlertWindow, Option<&Window>, f64); 2] = [
-            (
-                "session",
-                AlertWindow::Session,
-                limits.session.as_ref(),
-                settings.session_alert_percent,
-            ),
-            (
-                "week",
-                AlertWindow::Week,
-                limits.week_all.as_ref(),
-                settings.week_alert_percent,
-            ),
-        ];
+        let mut candidates: Vec<(ProviderId, AlertWindow, &Window, f64)> = Vec::new();
+        for provider in &snapshot.providers {
+            let Some(limits) = &provider.limits else {
+                continue;
+            };
+            if let Some(window) = &limits.session {
+                candidates.push((
+                    provider.id,
+                    AlertWindow::Session,
+                    window,
+                    settings.session_alert_percent,
+                ));
+            }
+            if let Some(window) = &limits.week_all {
+                candidates.push((
+                    provider.id,
+                    AlertWindow::Week,
+                    window,
+                    settings.week_alert_percent,
+                ));
+            }
+        }
 
-        for (key, which, window, threshold) in candidates {
-            let Some(window) = window else { continue };
+        for (provider, which, window, threshold) in candidates {
+            let key = (provider, which);
             if window.percent_used < threshold {
                 // Back under the threshold, which only happens after a reset;
                 // clearing here lets the next crossing be announced.
-                self.announced.remove(key);
+                self.announced.remove(&key);
                 continue;
             }
-            if self.announced.get(key) == Some(&window.resets_at) {
+            if self.announced.get(&key) == Some(&window.resets_at) {
                 continue;
             }
             self.announced.insert(key, window.resets_at);
@@ -79,6 +86,7 @@ impl Alerts {
                 continue;
             }
             alerts.push(Alert {
+                provider,
                 window: which,
                 percent: window.percent_used,
                 will_run_out: window
@@ -96,20 +104,67 @@ impl Alerts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snapshot::Limits;
+    use crate::snapshot::{Limits, ProviderSnapshot};
 
-    fn snapshot(session_percent: f64, resets_at: i64) -> Snapshot {
-        Snapshot {
+    fn provider(id: ProviderId, session_percent: f64, resets_at: i64) -> ProviderSnapshot {
+        ProviderSnapshot {
+            id,
+            name: id.display_name().into(),
+            priced: id.priced(),
+            has_data: true,
             limits: Some(Limits {
                 session: Some(Window {
                     percent_used: session_percent,
                     resets_at,
+                    reset_unparsed: None,
+                    window_seconds: None,
                     forecast: None,
                 }),
                 ..Default::default()
             }),
+            limits_read_at: None,
+            limits_stale: false,
+            limits_error: None,
+            can_retry: false,
+            today: Default::default(),
+            days: Vec::new(),
+            avg_7d: 0.0,
+            today_vs_avg: None,
+            by_model: Vec::new(),
+            by_project: Vec::new(),
+            current_session: None,
+            cache_hit_rate: 0.0,
+            has_estimated_pricing: false,
+        }
+    }
+
+    fn snapshot(session_percent: f64, resets_at: i64) -> Snapshot {
+        Snapshot {
+            providers: vec![provider(ProviderId::Claude, session_percent, resets_at)],
             ..Default::default()
         }
+    }
+
+    /// Each provider has its own allowance, so each crossing is its own news.
+    #[test]
+    fn providers_are_announced_separately() {
+        let both = |claude: f64, codex: f64| Snapshot {
+            providers: vec![
+                provider(ProviderId::Claude, claude, 1000),
+                provider(ProviderId::Codex, codex, 1000),
+            ],
+            ..Default::default()
+        };
+        let mut alerts = Alerts::new();
+        alerts.check(&both(10.0, 10.0), &settings());
+
+        let first = alerts.check(&both(85.0, 10.0), &settings());
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].provider, ProviderId::Claude);
+
+        let second = alerts.check(&both(85.0, 90.0), &settings());
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].provider, ProviderId::Codex);
     }
 
     fn settings() -> Settings {

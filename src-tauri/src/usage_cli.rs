@@ -16,10 +16,18 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, LazyLock};
+
+use regex::Regex;
 use std::time::Duration;
 
-use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone};
+#[cfg(test)]
+use crate::usage_reset::parse_clock;
+use crate::usage_reset::parse_reset;
+#[cfg(test)]
+use chrono::TimeZone;
+#[cfg(test)]
+use chrono_tz::Asia::Ho_Chi_Minh;
 use serde::Deserialize;
 
 use crate::snapshot::{Limits, LimitsError, LimitsErrorCode, NamedWindow, Window};
@@ -347,13 +355,21 @@ pub fn parse_limits(text: &str, now: i64) -> Limits {
     limits
 }
 
+static RESET_MARKER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bresets?\s*:?\s+").unwrap());
+
 fn parse_window(line: &str, now: i64) -> Option<Window> {
+    let reset_text = RESET_MARKER
+        .find(line)
+        .map(|marker| line[marker.end()..].trim());
+    let parsed = reset_text.and_then(|text| parse_reset(text, now));
     Some(Window {
         percent_used: parse_percent(line)?,
-        resets_at: line
-            .split_once("resets ")
-            .and_then(|(_, rest)| parse_reset(rest, now))
-            .unwrap_or(0),
+        resets_at: parsed.unwrap_or(0),
+        reset_unparsed: reset_text
+            .filter(|text| parsed.is_none() && !text.is_empty())
+            .map(str::to_owned),
+        window_seconds: None,
         forecast: None,
     })
 }
@@ -373,73 +389,6 @@ fn bracketed_name(line: &str) -> Option<&str> {
     let open = line.find('(')?;
     let close = line[open..].find(')')? + open;
     Some(line[open + 1..close].trim())
-}
-
-/// Parses `Sep 10, 2:40pm (Asia/Ho_Chi_Minh)` into unix seconds.
-///
-/// The report carries no year, so the candidate closest to now wins; that keeps
-/// a reset on the far side of New Year from landing eleven months away. The
-/// bracketed zone is the machine's own, since the CLI formats in local time, so
-/// the timestamp is built as a local one and no timezone database is needed.
-fn parse_reset(text: &str, now: i64) -> Option<i64> {
-    let without_zone = text.split(" (").next()?.trim().trim_end_matches('.');
-    let (date_part, time_part) = without_zone.split_once(", ")?;
-
-    let (month_name, day_text) = date_part.trim().split_once(' ')?;
-    let month = month_number(month_name)?;
-    let day: u32 = day_text.trim().parse().ok()?;
-    let (hour, minute) = parse_clock(time_part.trim())?;
-
-    let current_year = Local.timestamp_opt(now, 0).single()?.year();
-    [current_year - 1, current_year, current_year + 1]
-        .into_iter()
-        .filter_map(|year| {
-            let date = NaiveDate::from_ymd_opt(year, month, day)?;
-            let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
-            Local
-                .from_local_datetime(&date.and_time(time))
-                .single()
-                .map(|dt| dt.timestamp())
-        })
-        .min_by_key(|candidate| (candidate - now).abs())
-}
-
-/// Accepts `2:40pm` and the minute-less `4am` the report uses on the hour.
-fn parse_clock(text: &str) -> Option<(u32, u32)> {
-    let lower = text.to_ascii_lowercase();
-    let (digits, is_pm) = match lower.strip_suffix("pm") {
-        Some(rest) => (rest, true),
-        None => (lower.strip_suffix("am")?, false),
-    };
-
-    let (hour_text, minute_text) = digits
-        .trim()
-        .split_once(':')
-        .unwrap_or((digits.trim(), "0"));
-    let hour: u32 = hour_text.parse().ok()?;
-    let minute: u32 = minute_text.parse().ok()?;
-    if hour == 0 || hour > 12 || minute > 59 {
-        return None;
-    }
-
-    let hour = match (hour, is_pm) {
-        (12, false) => 0,
-        (12, true) => 12,
-        (h, true) => h + 12,
-        (h, false) => h,
-    };
-    Some((hour, minute))
-}
-
-fn month_number(name: &str) -> Option<u32> {
-    const MONTHS: [&str; 12] = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ];
-    let lower = name.to_ascii_lowercase();
-    MONTHS
-        .iter()
-        .position(|month| lower.starts_with(month))
-        .map(|index| index as u32 + 1)
 }
 
 /// Failures below this many are treated as noise and do not widen the interval.
@@ -601,11 +550,45 @@ What's contributing to your limits usage?
 Last 24h · 1115 requests · 11 sessions";
 
     fn sep_10_2026() -> i64 {
-        Local
+        Ho_Chi_Minh
             .with_ymd_and_hms(2026, 9, 10, 12, 0, 0)
             .single()
             .expect("noon")
             .timestamp()
+    }
+
+    #[test]
+    fn an_unknown_reset_format_is_preserved_without_guessing() {
+        let limits = parse_limits(
+            "Current session: 41% used · resets 03/04/2026 14:40",
+            sep_10_2026(),
+        );
+        let session = limits.session.unwrap();
+        assert_eq!(session.percent_used, 41.0);
+        assert_eq!(session.resets_at, 0);
+        assert_eq!(session.reset_unparsed.as_deref(), Some("03/04/2026 14:40"));
+    }
+
+    #[test]
+    fn macos_report_format_keeps_both_reset_times() {
+        let now = Ho_Chi_Minh
+            .with_ymd_and_hms(2026, 12, 3, 12, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        let report = include_str!("../tests/fixtures/usage-reset-macos.txt");
+        for report in [
+            report.to_owned(),
+            report.replace("resets ", "Resets:\u{a0}"),
+        ] {
+            let limits = parse_limits(&report, now);
+            let session = limits.session.unwrap();
+            let week = limits.week_all.unwrap();
+            assert_eq!(session.percent_used, 37.0);
+            assert_eq!(week.percent_used, 62.0);
+            assert_eq!(session.resets_at, now + 3 * 3600 + 25 * 60);
+            assert_eq!(week.resets_at, now + 6 * 3600);
+        }
     }
 
     #[test]
@@ -631,7 +614,7 @@ Last 24h · 1115 requests · 11 sessions";
     #[test]
     fn reset_times_become_absolute() {
         let limits = parse_limits(REPORT, sep_10_2026());
-        let expected = Local
+        let expected = Ho_Chi_Minh
             .with_ymd_and_hms(2026, 9, 10, 14, 40, 0)
             .single()
             .expect("2:40pm")
@@ -642,7 +625,7 @@ Last 24h · 1115 requests · 11 sessions";
     #[test]
     fn an_hour_without_minutes_is_accepted() {
         let limits = parse_limits(REPORT, sep_10_2026());
-        let expected = Local
+        let expected = Ho_Chi_Minh
             .with_ymd_and_hms(2026, 9, 15, 4, 0, 0)
             .single()
             .expect("4am")
@@ -653,7 +636,7 @@ Last 24h · 1115 requests · 11 sessions";
     /// A reset just past New Year must not be read as eleven months away.
     #[test]
     fn the_year_is_inferred_from_proximity() {
-        let new_years_eve = Local
+        let new_years_eve = Ho_Chi_Minh
             .with_ymd_and_hms(2026, 12, 31, 22, 0, 0)
             .single()
             .expect("nye")
@@ -663,7 +646,7 @@ Last 24h · 1115 requests · 11 sessions";
             .session
             .expect("session")
             .resets_at;
-        let expected = Local
+        let expected = Ho_Chi_Minh
             .with_ymd_and_hms(2027, 1, 1, 3, 0, 0)
             .single()
             .expect("jan 1")
@@ -683,7 +666,7 @@ Last 24h · 1115 requests · 11 sessions";
     fn nonsense_clocks_are_rejected() {
         assert_eq!(parse_clock("25pm"), None);
         assert_eq!(parse_clock("2:99pm"), None);
-        assert_eq!(parse_clock("14:00"), None);
+        assert_eq!(parse_clock("24:00"), None);
         assert_eq!(parse_clock(""), None);
     }
 

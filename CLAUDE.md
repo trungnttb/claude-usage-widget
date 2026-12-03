@@ -14,8 +14,8 @@ cargo test    --manifest-path src-tauri/Cargo.toml
 cargo fmt     --manifest-path src-tauri/Cargo.toml
 ```
 
-The verification gate before marking any backlog item done: `cargo fmt --check`,
-`cargo clippy --all-targets -- -D warnings`, `cargo test`. All three, actually
+The verification gate before marking any backlog item done: `cargo fmt --check`, `cargo check`,
+`cargo clippy --all-targets -- -D warnings`, `cargo test`. All four, actually
 executed.
 
 `--all-targets` is not decoration: without it clippy skips test code, and a
@@ -50,14 +50,29 @@ What each platform actually produces:
   possible, and `cargo check --target x86_64-pc-windows-msvc` does not work from
   macOS either: `tauri-winres` needs `llvm-rc`. To type-check a
   `#[cfg(windows)]` block from macOS, drop the gate, run clippy, put it back.
+  Replacing the gate with `cfg(all())` does not work (clippy rejects it as
+  `non_minimal_cfg`); delete the attribute line instead. This only helps for
+  code built from cross-platform APIs: the overlay block in `window.rs` calls
+  `set_overlay_icon`, which exists only on Windows and cannot compile here.
 
 ## Reading the user's own transcripts
 
-This app parses `~/.claude/projects/**/*.jsonl` — the same files that hold this
-user's conversations. When developing, prefer the fixtures in
-`src-tauri/tests/fixtures/` over the live directory. If a task genuinely needs
-live data, read only the `usage`, `model`, `timestamp`, `requestId`, `cwd`, and
-`sessionId` fields; never read or quote `message.content`.
+This app parses `~/.claude/projects/**/*.jsonl` and `~/.codex/sessions/**/*.jsonl`
+— the same files that hold this user's conversations. When developing, prefer
+the fixtures in `src-tauri/tests/fixtures/` over the live directories. If a task
+genuinely needs live data:
+
+- Claude: read only the `usage`, `model`, `timestamp`, `requestId`, `cwd`, and
+  `sessionId` fields; never read or quote `message.content`.
+- Codex: read only `timestamp`, `type`, `payload.type`, `payload.info`,
+  `payload.rate_limits`, and `session_meta` / `turn_context` ids, `cwd` and
+  `model`. Never read `response_item` payloads, and never open
+  `~/.codex/auth.json`.
+
+Running the app against real data rewrites real state: the first launch copies
+the old `claude-usage-widget/` settings and removes the old "Claude Usage" login
+item. To look at the UI without that, run the debug binary with `HOME` pointed
+at a scratch directory that symlinks `.claude/projects` and `.codex/sessions`.
 
 ## Do not run the app to "check usage"
 

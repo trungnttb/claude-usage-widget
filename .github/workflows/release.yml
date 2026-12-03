@@ -55,7 +55,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: Claude Usage Widget ${{ github.ref_name }}
+          releaseName: AI Usage Widget ${{ github.ref_name }}
           releaseBody: See the README for what the app shows and where its data comes from.
           releaseDraft: true
           prerelease: false

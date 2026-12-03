@@ -1,15 +1,19 @@
 pub mod aggregate;
 pub mod alerts;
+pub mod codex;
 pub mod collector;
 pub mod forecast;
 pub mod i18n;
 pub mod pricing;
+pub mod provider;
 pub mod settings;
 pub mod snapshot;
+pub mod tail;
 pub mod transcript;
 pub mod tray;
 pub mod tray_icon;
 pub mod usage_cli;
+mod usage_reset;
 pub mod window;
 
 use std::path::PathBuf;
@@ -21,6 +25,13 @@ use collector::Collector;
 use settings::Settings;
 use snapshot::Snapshot;
 use tauri::{Emitter, Manager};
+
+/// The product name, which shells show in tooltips and window titles.
+pub const APP_NAME: &str = "AI Usage";
+
+/// The product name before the rename, under which the previous build
+/// registered itself to start at login.
+const LEGACY_APP_NAME: &str = "Claude Usage";
 
 /// Backend owns the state; the frontend only renders what it is handed.
 pub struct AppState {
@@ -41,7 +52,7 @@ fn get_settings(state: tauri::State<'_, AppState>) -> Settings {
     state.settings.lock().expect("settings lock").clone()
 }
 
-/// Rebuilds the snapshot from both sources and pushes it to every window.
+/// Rebuilds the snapshot from every source and pushes it to every window.
 pub fn publish(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().expect("settings lock").clone();
@@ -50,16 +61,22 @@ pub fn publish(app: &tauri::AppHandle) {
     #[cfg(debug_assertions)]
     {
         let previous = state.snapshot.lock().expect("snapshot lock");
-        if previous.today.cost_usd != next.today.cost_usd
-            || previous.limits.is_some() != next.limits.is_some()
-        {
-            eprintln!(
-                "[snapshot] today=${:.2} models={} limits={} error={:?}",
-                next.today.cost_usd,
-                next.by_model.len(),
-                next.limits.is_some(),
-                next.limits_error
-            );
+        for provider in &next.providers {
+            let before = previous.provider(provider.id);
+            let changed = before.is_none_or(|before| {
+                before.today.tokens.total != provider.today.tokens.total
+                    || before.limits.is_some() != provider.limits.is_some()
+            });
+            if changed {
+                eprintln!(
+                    "[snapshot] {} today=${:.2} tokens={} limits={} error={:?}",
+                    provider.id.key(),
+                    provider.today.cost_usd,
+                    provider.today.tokens.total,
+                    provider.limits.is_some(),
+                    provider.limits_error
+                );
+            }
         }
     }
 
@@ -85,12 +102,17 @@ pub fn publish(app: &tauri::AppHandle) {
         let _ = app
             .notification()
             .builder()
-            .title(format!("{which} {}%", alert.percent.round()))
+            .title(format!(
+                "{} · {which} {}%",
+                alert.provider.display_name(),
+                alert.percent.round()
+            ))
             .body(body)
             .show();
     }
 
     tray::update(app, &next, &settings);
+    #[cfg(not(target_os = "macos"))]
     if let Some(win) = app.get_webview_window(window::WIDGET_LABEL) {
         window::update_taskbar(&win, &next, &settings);
     }
@@ -98,23 +120,20 @@ pub fn publish(app: &tauri::AppHandle) {
     let _ = app.emit("snapshot", next);
 }
 
-/// Reads appended transcript bytes on a short cadence.
+/// Reads appended transcript bytes on a short cadence. Codex's limits arrive
+/// in the same files, so this loop refreshes them too.
 fn spawn_transcript_loop(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
-        let (interval, sources) = {
+        let (settings, sources) = {
             let state = app.state::<AppState>();
-            let interval = state
-                .settings
-                .lock()
-                .expect("settings lock")
-                .transcript_interval_seconds;
-            (interval, Arc::clone(&state.collector))
+            let settings = state.settings.lock().expect("settings lock").clone();
+            (settings, Arc::clone(&state.collector))
         };
 
-        sources.refresh_transcripts(collector::now());
+        sources.refresh_transcripts(&settings, collector::now());
         publish(&app);
 
-        std::thread::sleep(Duration::from_secs(interval));
+        std::thread::sleep(Duration::from_secs(settings.transcript_interval_seconds));
     });
 }
 
@@ -129,11 +148,14 @@ fn spawn_limits_loop(app: tauri::AppHandle) {
             (settings, Arc::clone(&state.collector))
         };
 
-        let wait = if settings.usage_enabled {
+        let claude_shown = settings
+            .active_providers()
+            .contains(&provider::ProviderId::Claude);
+        let wait = if settings.usage_enabled && claude_shown {
             sources.refresh_limits(collector::now())
         } else {
-            // Off, so the command is never run; the loop only wakes to notice
-            // the setting being turned back on.
+            // Off, or Claude is shown nowhere, so the command is never run;
+            // the loop only wakes to notice the setting change.
             Duration::from_secs(settings.usage_interval_seconds)
         };
         publish(&app);
@@ -174,10 +196,13 @@ fn apply_settings(app: &tauri::AppHandle, settings: &Settings) {
         }
     }
 
+    if let Err(error) = tray::sync(app, settings) {
+        eprintln!("[tray] {error}");
+    }
     tray::set_language(app, settings.language);
     if let Some(win) = app.get_webview_window(SETTINGS_LABEL) {
         let _ = win.set_title(&format!(
-            "Claude Usage — {}",
+            "{APP_NAME} — {}",
             i18n::strings(settings.language).settings_title
         ));
     }
@@ -205,7 +230,7 @@ fn save_settings(app: tauri::AppHandle, next: Settings) -> Settings {
     apply_settings(&app, &stored);
     // The widget holds its own copy to decide which cards to draw.
     let _ = app.emit("settings", stored.clone());
-    tray::forget_label();
+    tray::forget_labels();
     publish(&app);
     stored
 }
@@ -215,8 +240,24 @@ pub fn open_settings_from_tray(app: &tauri::AppHandle) {
     open_settings(app.clone());
 }
 
+/// Re-reads every source now: transcripts for both providers, which carry
+/// Codex's limits, and Claude's `/usage` when that source is in use.
 pub fn refresh_from_tray(app: &tauri::AppHandle) {
-    retry_usage(app.clone());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let settings = state.settings.lock().expect("settings lock").clone();
+        let sources = Arc::clone(&state.collector);
+        sources.refresh_transcripts(&settings, collector::now());
+        publish(&app);
+        let claude_shown = settings
+            .active_providers()
+            .contains(&provider::ProviderId::Claude);
+        if settings.usage_enabled && claude_shown {
+            sources.refresh_limits(collector::now());
+            publish(&app);
+        }
+    });
 }
 
 fn settings_title(app: &tauri::AppHandle) -> String {
@@ -226,7 +267,7 @@ fn settings_title(app: &tauri::AppHandle) -> String {
         .lock()
         .expect("settings lock")
         .language;
-    format!("Claude Usage — {}", i18n::strings(language).settings_title)
+    format!("{APP_NAME} — {}", i18n::strings(language).settings_title)
 }
 
 #[tauri::command]
@@ -243,7 +284,7 @@ fn open_settings(app: tauri::AppHandle) {
         tauri::WebviewUrl::App("settings.html".into()),
     )
     .title(settings_title(&app))
-    .inner_size(360.0, 640.0)
+    .inner_size(380.0, 700.0)
     .resizable(true)
     .build();
 
@@ -269,6 +310,31 @@ fn retry_usage(app: tauri::AppHandle) {
 fn resize_widget(app: tauri::AppHandle, width: f64, height: f64) {
     if let Some(win) = app.get_webview_window(window::WIDGET_LABEL) {
         window::resize_to_content(&win, width, height);
+    }
+}
+
+/// Removes the login item registered under the previous product name.
+///
+/// The migrated settings carry the autostart choice over, and `apply_settings`
+/// registers the app under its new name. The old entry would otherwise keep
+/// launching the old build — or, once it is uninstalled, point at nothing.
+fn remove_legacy_autostart() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut builder = auto_launch::AutoLaunchBuilder::new();
+    builder.set_app_name(LEGACY_APP_NAME);
+    // Required by the builder, unused by `disable`, which goes by name.
+    builder.set_app_path(&exe.display().to_string());
+    #[cfg(target_os = "macos")]
+    builder.set_use_launch_agent(true);
+    let Ok(launcher) = builder.build() else {
+        return;
+    };
+    if launcher.is_enabled().unwrap_or(false) {
+        if let Err(error) = launcher.disable() {
+            eprintln!("[autostart] could not remove the old login item: {error}");
+        }
     }
 }
 
@@ -319,14 +385,17 @@ pub fn run() {
         .setup(|app| {
             let settings_path =
                 settings::default_path().unwrap_or_else(|| PathBuf::from(settings::FILE_NAME));
-            let settings = Settings::load(&settings_path);
+            let (settings, migrated) =
+                Settings::load_or_migrate(&settings_path, settings::legacy_path().as_deref());
+            if migrated {
+                remove_legacy_autostart();
+            }
             let collector = Arc::new(Collector::new(&settings));
 
             if let Some(win) = app.get_webview_window(window::WIDGET_LABEL) {
                 window::restore(&win, &settings);
             }
 
-            let language = settings.language;
             app.manage(AppState {
                 snapshot: Mutex::new(Snapshot::default()),
                 settings: Mutex::new(settings),
@@ -335,10 +404,9 @@ pub fn run() {
                 alerts: Mutex::new(Alerts::new()),
             });
 
-            tray::build(app.handle(), language)?;
-
-            // Enforce the stored autostart preference, which lives in the OS
-            // and can be changed from outside the app.
+            // Creates the tray icons and enforces the stored autostart
+            // preference, which lives in the OS and can be changed from
+            // outside the app.
             let stored = app
                 .state::<AppState>()
                 .settings

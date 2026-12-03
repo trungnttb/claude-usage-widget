@@ -1,12 +1,12 @@
 [package]
-name = "claude-usage-widget"
+name = "ai-usage-widget"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT"
 
 [lib]
-name = "claude_usage_widget_lib"
+name = "ai_usage_widget_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -16,9 +16,14 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+regex = "1"
+chrono-tz = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tauri-plugin-notification = "2.4.0"
 tauri-plugin-autostart = "2.5.1"
+# Already a dependency of the autostart plugin; used directly only to remove
+# the login item the app registered under its previous name.
+auto-launch = "0.5"
 
 [dev-dependencies]
 tempfile = "3"

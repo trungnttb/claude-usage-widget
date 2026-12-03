@@ -19,6 +19,8 @@ pub struct Strings {
     pub at_api_rates: &'static str,
     pub session: &'static str,
     pub week: &'static str,
+    /// Unit after a token count in the tooltip.
+    pub tokens: &'static str,
     /// Notification body when the current rate runs out before the reset.
     pub will_run_out: &'static str,
     /// Notification body when the threshold is passed but the pace is fine.
@@ -34,6 +36,7 @@ const VI: Strings = Strings {
     at_api_rates: "quy đổi theo giá API",
     session: "Phiên",
     week: "Tuần",
+    tokens: "token",
     will_run_out: "Theo nhịp hiện tại sẽ hết hạn mức trước khi reset",
     past_threshold: "Đã vượt mức cảnh báo bạn đặt",
 };
@@ -47,6 +50,7 @@ const EN: Strings = Strings {
     at_api_rates: "at API rates",
     session: "Session",
     week: "Week",
+    tokens: "tokens",
     will_run_out: "At this rate it runs out before the reset",
     past_threshold: "Past the threshold you set",
 };
@@ -76,6 +80,7 @@ mod tests {
             (vi.at_api_rates, en.at_api_rates),
             (vi.session, en.session),
             (vi.week, en.week),
+            (vi.tokens, en.tokens),
             (vi.will_run_out, en.will_run_out),
             (vi.past_threshold, en.past_threshold),
         ];

@@ -1,5 +1,5 @@
 const { event, core, window: tauriWindow } = window.__TAURI__;
-const { stringsFor, formatClockFor } = window.CUW_STRINGS;
+const { stringsFor, formatClockFor } = window.USAGE_STRINGS;
 
 /** Latest snapshot from the backend. The frontend computes nothing else. */
 let snapshot = null;
@@ -82,6 +82,10 @@ function limitCard(label, window_, showForecast) {
     const countdown = element("div", "muted countdown");
     countdown.dataset.resetsAt = String(window_.resetsAt);
     card.append(countdown);
+  } else {
+    card.append(element("div", "muted", window_.resetUnparsed
+      ? t.resetUnparsed(window_.resetUnparsed)
+      : t.resetUnknown));
   }
 
   if (showForecast && window_.forecast) {
@@ -110,7 +114,8 @@ function forecastLine(forecast) {
 
 /**
  * Costs are what the traffic would bill at API rates, not what a subscription
- * is charged, so every place one is shown says so.
+ * is charged, so every place one is shown says so. Only providers with a price
+ * table have one; the rest are shown in tokens.
  */
 function formatMoney(usd) {
   if (settings.currency.code === "VND") {
@@ -124,26 +129,53 @@ function formatMoney(usd) {
  * A tilde means at least one record used a model absent from the price table
  * and was billed at the Opus rate as an approximation.
  */
-function maybeApproximate(text) {
-  return snapshot.hasEstimatedPricing ? `~${text}` : text;
+function maybeApproximate(p, text) {
+  return p.hasEstimatedPricing ? `~${text}` : text;
 }
 
-/** Today's spend, and whether that is unusual for this user. */
-function costCard() {
+/** A provider's figure for a day: dollars when it has prices, else tokens. */
+function dayValue(p, day) {
+  return p.priced ? day.costUsd : day.tokens.total;
+}
+
+function formatDayValue(p, day) {
+  return p.priced ? formatMoney(day.costUsd) : formatTokens(day.tokens.total);
+}
+
+/** Today's spend or tokens, and whether that is unusual for this user. */
+function todayCard(p) {
   const card = element("section", "card");
 
   const head = element("div", "row");
-  head.append(element("span", "label", t.today));
+  head.append(element("span", "label", p.priced ? t.today : t.tokensToday));
   head.append(
     element(
       "span",
       "value",
-      maybeApproximate(formatMoney(snapshot.today.costUsd)),
+      p.priced
+        ? maybeApproximate(p, formatMoney(p.today.costUsd))
+        : formatTokens(p.today.tokens.total),
     ),
   );
-  card.append(head, element("div", "muted", t.atApiRates));
+  card.append(head);
+  if (p.priced) {
+    card.append(element("div", "muted", t.atApiRates));
+  } else {
+    const tokens = p.today.tokens;
+    card.append(
+      element(
+        "div",
+        "muted",
+        t.tokenBreakdown(
+          formatTokens(tokens.input),
+          formatTokens(tokens.cacheRead),
+          formatTokens(tokens.output),
+        ),
+      ),
+    );
+  }
 
-  const ratio = snapshot.todayVsAvg;
+  const ratio = p.todayVsAvg;
   if (ratio !== null && ratio !== undefined) {
     // A bare figure says nothing without the user's own baseline: their days
     // range from a few dollars to over a hundred.
@@ -156,7 +188,7 @@ function costCard() {
     card.append(line);
   }
 
-  if (settings.cards.chart) card.append(chart());
+  if (settings.cards.chart) card.append(chart(p));
   return card;
 }
 
@@ -164,18 +196,19 @@ function costCard() {
  * Fourteen days as bars. Drawn with plain elements rather than a charting
  * library, which for fourteen values would cost more than it gives.
  */
-function chart() {
-  const peak = Math.max(...snapshot.days.map((day) => day.costUsd), 0);
+function chart(p) {
+  const peak = Math.max(...p.days.map((day) => dayValue(p, day)), 0);
   const wrap = element("div", "chart");
 
-  for (const day of snapshot.days) {
+  for (const day of p.days) {
     const column = element("div", "chart-col");
     const fill = element("div", "chart-bar");
     // A day with no usage keeps its column and shows an empty one, so the
     // fourteen days stay aligned to the same dates.
-    fill.style.height = peak > 0 ? `${(day.costUsd / peak) * 100}%` : "0%";
-    if (day.date === snapshot.today.date) fill.dataset.today = "true";
-    column.title = `${day.date} · ${formatMoney(day.costUsd)}`;
+    fill.style.height =
+      peak > 0 ? `${(dayValue(p, day) / peak) * 100}%` : "0%";
+    if (day.date === p.today.date) fill.dataset.today = "true";
+    column.title = `${day.date} · ${formatDayValue(p, day)}`;
     column.append(fill);
     wrap.append(column);
   }
@@ -195,21 +228,22 @@ function shortModel(id) {
 }
 
 /**
- * Which models today's cost went to. Worth showing because the tiers differ
- * by a factor of ten, so the mix explains an expensive day better than the
- * total does.
+ * Which models today's cost went to — or today's tokens, for a provider
+ * without prices. Worth showing because the tiers differ by a factor of ten,
+ * so the mix explains an expensive day better than the total does.
  */
-function modelsCard() {
-  const total = snapshot.byModel.reduce((sum, m) => sum + m.costUsd, 0);
+function modelsCard(p) {
+  const weight = (m) => (p.priced ? m.costUsd : m.tokens.total);
+  const total = p.byModel.reduce((sum, m) => sum + weight(m), 0);
   if (total <= 0) return null;
 
   const card = element("section", "card");
   card.append(element("div", "label", t.modelsToday));
-  for (const model of snapshot.byModel.slice(0, 4)) {
+  for (const model of p.byModel.slice(0, 4)) {
     const row = element("div", "row");
     row.append(element("span", "muted", shortModel(model.model)));
     row.append(
-      element("span", "muted", `${Math.round((model.costUsd / total) * 100)}%`),
+      element("span", "muted", `${Math.round((weight(model) / total) * 100)}%`),
     );
     card.append(row);
   }
@@ -220,41 +254,55 @@ function modelsCard() {
  * Share of input volume served from cache. Normally around 99%; a fall means
  * something is invalidating the prompt prefix and quietly costing money.
  */
-function cacheCard() {
+function cacheCard(p) {
   const card = element("section", "card");
   const row = element("div", "row");
   row.append(element("span", "label", t.cacheHitRate));
   const value = element(
     "span",
     "value",
-    `${(snapshot.cacheHitRate * 100).toFixed(1)}%`,
+    `${(p.cacheHitRate * 100).toFixed(1)}%`,
   );
-  if (snapshot.cacheHitRate < 0.9) value.dataset.level = "warn";
+  if (p.cacheHitRate < 0.9) value.dataset.level = "warn";
   row.append(value);
   card.append(row);
   return card;
 }
 
-function topProjectCard() {
-  const top = snapshot.byProject[0];
+function topProjectCard(p) {
+  const top = p.byProject[0];
   if (!top) return null;
 
   const card = element("section", "card");
   const row = element("div", "row");
   row.append(element("span", "label", top.project || t.unknownProject));
-  row.append(element("span", "muted", formatMoney(top.costUsd)));
+  row.append(
+    element(
+      "span",
+      "muted",
+      p.priced ? formatMoney(top.costUsd) : formatTokens(top.tokens),
+    ),
+  );
   card.append(row);
   return card;
 }
 
-function sessionCard() {
-  const session = snapshot.currentSession;
+function sessionCard(p) {
+  const session = p.currentSession;
   if (!session) return null;
 
   const card = element("section", "card");
   const row = element("div", "row");
   row.append(element("span", "label", t.currentSession));
-  row.append(element("span", "muted", formatMoney(session.costUsd)));
+  row.append(
+    element(
+      "span",
+      "muted",
+      p.priced
+        ? formatMoney(session.costUsd)
+        : formatTokens(session.tokens.total),
+    ),
+  );
   card.append(row);
 
   const tokens = session.tokens;
@@ -271,18 +319,8 @@ function sessionCard() {
   return card;
 }
 
-/**
- * A reading older than two poll intervals is late enough that something is
- * wrong, and the widget says how old it is rather than presenting it as now.
- */
-function isStale() {
-  if (!snapshot.limitsReadAt) return false;
-  const age = nowSeconds() - snapshot.limitsReadAt;
-  return age > settings.usageIntervalSeconds * 2;
-}
-
 /** Says the limits could not be read, and offers to try again now. */
-function limitsErrorCard() {
+function limitsErrorCard(p) {
   const card = element("section", "card");
   const row = element("div", "row");
   row.append(element("span", "label", t.limits));
@@ -291,58 +329,71 @@ function limitsErrorCard() {
   row.append(state);
   card.append(row);
 
-  const { code, detail } = snapshot.limitsError;
+  const { code, detail } = p.limitsError;
   card.append(element("div", "muted", t.errors[code] ?? code));
   // Detail is the other program's own words, so it stays untranslated.
   if (detail) card.append(element("div", "muted detail", detail));
 
-  const retry = element("button", "retry", t.retry);
-  retry.addEventListener("click", () => {
-    retry.disabled = true;
-    retry.textContent = t.retrying;
-    core.invoke("retry_usage").catch(() => {});
-  });
-  card.append(retry);
+  if (p.canRetry) {
+    const retry = element("button", "retry", t.retry);
+    retry.addEventListener("click", () => {
+      retry.disabled = true;
+      retry.textContent = t.retrying;
+      core.invoke("retry_usage").catch(() => {});
+    });
+    card.append(retry);
+  }
   return card;
 }
 
-/** Marks how old the shown limits are, so they are not read as current. */
-function staleNote() {
+/**
+ * Marks how old the shown limits are, so they are not read as current. A
+ * provider the app cannot poll says the figures date from its last run.
+ */
+function staleNote(p) {
+  const clock = formatClock(p.limitsReadAt);
   return element(
     "div",
     "muted note",
-    t.readAt(formatClock(snapshot.limitsReadAt)),
+    p.canRetry ? t.readAt(clock) : t.asOfLastRun(p.name, clock),
   );
+}
+
+function noDataCard(p) {
+  const card = element("section", "card");
+  card.append(element("div", "muted", t.noData(p.name)));
+  return card;
 }
 
 // -- rendering -------------------------------------------------------------
 
-function render() {
-  root.replaceChildren();
+/** The cards of one provider, in a column of their own. */
+function providerColumn(p) {
+  const column = element("section", "provider");
+  column.dataset.provider = p.id;
+  column.append(element("div", "provider-name", p.name));
 
-  if (!snapshot || !settings) {
-    root.append(element("p", "empty", t.loading));
-    return;
+  if (!p.hasData && !p.limits && !p.limitsError) {
+    column.append(noDataCard(p));
+    return column;
   }
 
   const cards = settings.cards;
-  const limits = snapshot.limits;
+  const limits = p.limits;
 
   // Failing to read the limits is reported whether or not an older reading
   // survives, so the widget never shows a stale number as if it were current.
-  if (settings.usageEnabled && snapshot.limitsError) {
-    root.append(limitsErrorCard());
-  }
+  if (p.limitsError) column.append(limitsErrorCard(p));
 
   if (limits) {
     if (cards.session && limits.session) {
-      root.append(limitCard(t.sessionWindow, limits.session, cards.forecast));
+      column.append(limitCard(t.sessionWindow, limits.session, cards.forecast));
     }
     if (cards.weekAll && limits.weekAll) {
-      root.append(limitCard(t.weekAll, limits.weekAll, cards.forecast));
+      column.append(limitCard(t.weekAll, limits.weekAll, cards.forecast));
     }
     if (cards.weekModel && limits.weekModel) {
-      root.append(
+      column.append(
         limitCard(
           t.weekModel(limits.weekModel.modelName),
           limits.weekModel,
@@ -350,10 +401,10 @@ function render() {
         ),
       );
     }
-    if (isStale()) root.append(staleNote());
+    if (p.limitsStale && p.limitsReadAt) column.append(staleNote(p));
   }
 
-  if (cards.costToday) root.append(costCard());
+  if (cards.costToday) column.append(todayCard(p));
 
   // Each of these returns null when it has nothing to say, so a card that is
   // switched on but empty leaves no blank strip behind.
@@ -365,9 +416,25 @@ function render() {
   ];
   for (const [enabled, build] of optional) {
     if (!enabled) continue;
-    const card = build();
-    if (card) root.append(card);
+    const card = build(p);
+    if (card) column.append(card);
   }
+  return column;
+}
+
+function render() {
+  root.replaceChildren();
+
+  if (!snapshot || !settings) {
+    root.append(element("p", "empty", t.loading));
+    return;
+  }
+
+  const shown = snapshot.providers.filter((p) =>
+    settings.widgetProviders.includes(p.id),
+  );
+  root.dataset.layout = settings.layout;
+  for (const p of shown) root.append(providerColumn(p));
 
   if (!root.childElementCount) {
     root.append(element("p", "empty", t.nothingToShow));
@@ -375,7 +442,7 @@ function render() {
 
   applyOpacity();
   tick();
-  fitWindow();
+  fitWindow(settings.layout === "columns" ? Math.max(shown.length, 1) : 1);
 }
 
 /**
@@ -403,10 +470,15 @@ function tick() {
   }
 }
 
-/** Keeps the window the height of whatever cards are switched on. */
-function fitWindow() {
+/** Width of one provider's column, including the panel's own padding. */
+const COLUMN_WIDTH = 260;
+
+/** Keeps the window the size of whatever columns and cards are switched on. */
+function fitWindow(columns) {
+  const width = COLUMN_WIDTH * columns;
+  root.style.width = `${width}px`;
   const height = Math.ceil(root.getBoundingClientRect().height);
-  core.invoke("resize_widget", { width: 260, height }).catch(() => {});
+  core.invoke("resize_widget", { width, height }).catch(() => {});
 }
 
 /**

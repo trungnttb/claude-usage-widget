@@ -3,23 +3,56 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::provider::ProviderId;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    /// None until `/usage` has been read at least once.
+    /// Every provider shown anywhere — widget or tray — in `ProviderId::ALL`
+    /// order. Which of them the widget draws is the widget's own setting.
+    pub providers: Vec<ProviderSnapshot>,
+    pub scanned_at: i64,
+}
+
+impl Snapshot {
+    pub fn provider(&self, id: ProviderId) -> Option<&ProviderSnapshot> {
+        self.providers.iter().find(|provider| provider.id == id)
+    }
+}
+
+/// Everything known about one provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSnapshot {
+    pub id: ProviderId,
+    /// Product name, identical in every language.
+    pub name: String,
+    /// False when there is no price table: figures are then tokens, and
+    /// `avg_7d` and the day bars are measured in tokens rather than dollars.
+    pub priced: bool,
+    /// False until the provider's data directory has been found and read.
+    pub has_data: bool,
+
+    /// None until limits have been read at least once.
     pub limits: Option<Limits>,
-    /// Unix seconds of the last successful `/usage` read, so the UI can mark a
-    /// stale reading instead of showing it as current.
+    /// Unix seconds the limits describe, so the UI can mark an old reading
+    /// instead of showing it as current.
     pub limits_read_at: Option<i64>,
+    /// The reading is older than this provider's source is expected to be.
+    pub limits_stale: bool,
     pub limits_error: Option<LimitsError>,
+    /// Whether limits can be re-read on demand. Claude's come from a command
+    /// the app runs; Codex's are whatever Codex last wrote.
+    pub can_retry: bool,
 
     pub today: DayTotals,
     /// Most recent 14 days, oldest first.
     pub days: Vec<DayTotals>,
-    /// Mean cost of the seven days before today, ignoring days with no usage.
-    pub avg_7d_cost: f64,
-    /// Today's cost as a multiple of `avg_7d_cost`. None when there is no
-    /// average to compare against.
+    /// Mean of the seven days before today, ignoring days with no usage, in
+    /// dollars when `priced`, otherwise in tokens.
+    pub avg_7d: f64,
+    /// Today as a multiple of `avg_7d`. None when there is no average to
+    /// compare against.
     pub today_vs_avg: Option<f64>,
 
     pub by_model: Vec<ModelTotals>,
@@ -27,7 +60,6 @@ pub struct Snapshot {
     pub current_session: Option<SessionTotals>,
     pub cache_hit_rate: f64,
 
-    pub scanned_at: i64,
     /// True when at least one record used a model absent from the price table.
     pub has_estimated_pricing: bool,
 }
@@ -85,8 +117,14 @@ pub struct Limits {
 #[serde(rename_all = "camelCase")]
 pub struct Window {
     pub percent_used: f64,
-    /// Unix seconds.
+    /// Unix seconds; 0 when unknown.
     pub resets_at: i64,
+    /// Original CLI reset text when no unambiguous timestamp could be parsed.
+    #[serde(default)]
+    pub reset_unparsed: Option<String>,
+    /// Length of the allowance. None when the source does not say, and the
+    /// usual length for that kind of window is assumed.
+    pub window_seconds: Option<i64>,
     pub forecast: Option<Forecast>,
 }
 
@@ -119,10 +157,13 @@ pub struct DayTotals {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenTotals {
+    /// Input not served from cache.
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Sum of the four above.
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,6 +179,7 @@ pub struct ModelTotals {
 pub struct ProjectTotals {
     pub project: String,
     pub cost_usd: f64,
+    pub tokens: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

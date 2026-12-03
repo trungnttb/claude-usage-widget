@@ -3,11 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Claude Usage</title>
+    <title>AI Usage</title>
     <link rel="stylesheet" href="settings.css" />
   </head>
   <body>
     <form id="form">
+      <fieldset>
+        <legend data-i18n="groupProviders"></legend>
+
+        <p class="caption" data-i18n="widgetProviders"></p>
+        <div class="group" id="widget-providers"></div>
+
+        <p class="caption" data-i18n="trayProviders"></p>
+        <div class="group" id="tray-providers"></div>
+        <p class="hint" data-i18n="trayProvidersHint"></p>
+
+        <p class="caption" data-i18n="trayPrefixes"></p>
+        <div class="group" id="tray-prefixes"></div>
+        <p class="hint" data-i18n="trayPrefixesHint"></p>
+
+        <label class="field">
+          <span data-i18n="layout"></span>
+          <select name="layout">
+            <option value="columns" data-i18n="layoutColumns"></option>
+            <option value="rows" data-i18n="layoutRows"></option>
+          </select>
+        </label>
+      </fieldset>
+
       <fieldset>
         <legend data-i18n="groupDisplay"></legend>
 
@@ -71,6 +94,8 @@
           <input type="text" name="claudePath" spellcheck="false" />
         </label>
         <p class="hint" data-i18n="claudePathHint"></p>
+
+        <p class="hint" data-i18n="codexSourceHint"></p>
       </fieldset>
 
       <fieldset>

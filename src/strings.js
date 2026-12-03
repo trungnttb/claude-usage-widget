@@ -5,11 +5,17 @@
  * harder to recognise — cache, model, reset, session id — and describes the
  * behaviour plainly everywhere else. No word here should need a second read.
  *
- * Wrapped in a function so only CUW_STRINGS reaches the page. These are plain
+ * Wrapped in a function so only USAGE_STRINGS reaches the page. These are plain
  * scripts, not modules, so anything declared at the top level here would
  * collide with the same name in the script that consumes it.
  */
 (() => {
+/** Product names: proper nouns, the same in every language. */
+const PROVIDER_NAMES = {
+  claude: "Claude Code",
+  codex: "Codex",
+};
+
 const STRINGS = {
   vi: {
     loading: "Đang đọc dữ liệu…",
@@ -21,11 +27,16 @@ const STRINGS = {
     weekModel: (model) => `Tuần · ${model}`,
     remaining: (duration) => `còn ${duration}`,
     resetting: "đang reset",
+    resetUnknown: "Chưa có thời gian reset",
+    resetUnparsed: (text) => `Reset: ${text} (chưa đọc được định dạng)`,
     projected: (percent) => `theo nhịp hiện tại: ${percent}% khi reset`,
     runsOutAt: (clock) => `hết hạn mức lúc ${clock}`,
 
     today: "Hôm nay",
     atApiRates: "quy đổi theo giá API",
+    tokensToday: "Token hôm nay",
+    tokenBreakdown: (input, cacheRead, output) =>
+      `${input} input · ${cacheRead} đọc cache · ${output} output`,
     timesAverage: (ratio) => `gấp ${ratio} lần mức trung bình 7 ngày`,
     percentOfAverage: (percent) => `bằng ${percent}% mức trung bình 7 ngày`,
 
@@ -41,6 +52,9 @@ const STRINGS = {
     retry: "Đọc lại",
     retrying: "Đang đọc…",
     readAt: (clock) => `đọc lúc ${clock}`,
+    asOfLastRun: (name, clock) =>
+      `số liệu từ lần ${name} chạy gần nhất, lúc ${clock}`,
+    noData: (name) => `Chưa thấy dữ liệu ${name} trên máy này.`,
 
     errors: {
       "not-logged-in":
@@ -57,7 +71,19 @@ const STRINGS = {
     settings: {
       title: "Cấu hình",
       groupDisplay: "Hiển thị",
+      groupProviders: "Provider",
       groupSources: "Nguồn dữ liệu",
+
+      widgetProviders: "Hiện trong widget",
+      trayProviders: "Hiện trên khay / menu bar",
+      trayProvidersHint:
+        "Mỗi provider được chọn có một icon riêng, hiện loại số chọn ở mục \"Số hiện ở khay\" bên dưới. Bỏ chọn hết thì khay chỉ còn icon app để mở menu.",
+      trayPrefixes: "Tiền tố trước số trên menu bar",
+      trayPrefixesHint:
+        "Ví dụ CC 41. Xóa trống thì chỉ hiện số. Icon khay trên Windows không có chỗ cho chữ, nên ở đó provider được phân biệt bằng dải màu dưới số.",
+      layout: "Xếp các cột provider trong widget",
+      layoutColumns: "Cạnh nhau",
+      layoutRows: "Trên dưới",
       groupAlerts: "Cảnh báo",
       groupWindow: "Cửa sổ",
 
@@ -66,7 +92,7 @@ const STRINGS = {
       trayMetricSession: "Phần trăm phiên",
       trayMetricWeek: "Phần trăm tuần",
       trayMetricBoth: "Cả hai, xếp chồng",
-      trayMetricCost: "Tiền hôm nay",
+      trayMetricCost: "Tiền hôm nay (Codex hiện token)",
       trayMetricTokens: "Token hôm nay",
       currency: "Đơn vị tiền",
       exchangeRate: "Tỉ giá 1 USD",
@@ -74,6 +100,8 @@ const STRINGS = {
       usageEnabled: "Đọc hạn mức bằng lệnh `claude -p /usage`",
       usageEnabledHint:
         "Tắt thì chỉ còn phần tiền quy đổi từ transcript. Lệnh này không tốn token.",
+      codexSourceHint:
+        "Codex: app đọc các file trong ~/.codex/sessions. Hạn mức lấy từ lần chạy Codex gần nhất, không cần chạy lệnh nào. Codex không có bảng giá nên chỉ hiện token.",
       transcriptInterval: "Nhịp đọc transcript (giây)",
       usageInterval: "Nhịp chạy /usage (giây)",
       usageIntervalHint: "Mỗi lần chạy mất khoảng 3 giây khởi động CLI.",
@@ -96,7 +124,7 @@ const STRINGS = {
         forecast: "Dự đoán hết hạn mức",
         weekAll: "Phần trăm tuần chung",
         weekModel: "Phần trăm tuần theo model",
-        costToday: "Tiền hôm nay",
+        costToday: "Tiền hôm nay (Codex: token)",
         chart: "Biểu đồ 14 ngày",
         models: "Tỉ lệ model",
         cacheHitRate: "Tỉ lệ đọc từ cache",
@@ -115,11 +143,16 @@ const STRINGS = {
     weekModel: (model) => `Week · ${model}`,
     remaining: (duration) => `${duration} left`,
     resetting: "resetting",
+    resetUnknown: "Reset time unavailable",
+    resetUnparsed: (text) => `Reset: ${text} (unrecognized format)`,
     projected: (percent) => `at this rate: ${percent}% by reset`,
     runsOutAt: (clock) => `runs out at ${clock}`,
 
     today: "Today",
     atApiRates: "at API rates",
+    tokensToday: "Tokens today",
+    tokenBreakdown: (input, cacheRead, output) =>
+      `${input} input · ${cacheRead} cache read · ${output} output`,
     timesAverage: (ratio) => `${ratio}× the 7-day average`,
     percentOfAverage: (percent) => `${percent}% of the 7-day average`,
 
@@ -135,6 +168,8 @@ const STRINGS = {
     retry: "Retry",
     retrying: "Reading…",
     readAt: (clock) => `read at ${clock}`,
+    asOfLastRun: (name, clock) => `as of ${name}'s last run at ${clock}`,
+    noData: (name) => `No ${name} data found on this machine yet.`,
 
     errors: {
       "not-logged-in":
@@ -151,7 +186,19 @@ const STRINGS = {
     settings: {
       title: "Settings",
       groupDisplay: "Display",
+      groupProviders: "Providers",
       groupSources: "Data sources",
+
+      widgetProviders: "Show in the widget",
+      trayProviders: "Show in the tray / menu bar",
+      trayProvidersHint:
+        "Each selected provider gets its own icon, showing the figure chosen under \"Number in the tray\" below. With none selected, the tray keeps a plain app icon for the menu.",
+      trayPrefixes: "Text before the number in the menu bar",
+      trayPrefixesHint:
+        "For example CC 41. Leave it empty to show the number alone. The Windows tray icon has no room for text, so there the colour strip under the number tells providers apart.",
+      layout: "Arrange provider columns in the widget",
+      layoutColumns: "Side by side",
+      layoutRows: "One above the other",
       groupAlerts: "Alerts",
       groupWindow: "Window",
 
@@ -160,7 +207,7 @@ const STRINGS = {
       trayMetricSession: "Session percentage",
       trayMetricWeek: "Weekly percentage",
       trayMetricBoth: "Both, stacked",
-      trayMetricCost: "Today's cost",
+      trayMetricCost: "Today's cost (tokens for Codex)",
       trayMetricTokens: "Today's tokens",
       currency: "Currency",
       exchangeRate: "Rate per USD",
@@ -168,6 +215,8 @@ const STRINGS = {
       usageEnabled: "Read limits with `claude -p /usage`",
       usageEnabledHint:
         "Turn off to keep only the cost converted from transcripts. The command spends no tokens.",
+      codexSourceHint:
+        "Codex: the app reads the files in ~/.codex/sessions. Limits come from the most recent Codex run; no command is run. Codex has no price table, so it shows tokens only.",
       transcriptInterval: "Transcript interval (seconds)",
       usageInterval: "/usage interval (seconds)",
       usageIntervalHint: "Each run costs about 3 seconds of CLI startup.",
@@ -190,7 +239,7 @@ const STRINGS = {
         forecast: "Forecast of running out",
         weekAll: "Weekly percentage, all models",
         weekModel: "Weekly percentage per model",
-        costToday: "Today's cost",
+        costToday: "Today's cost (Codex: tokens)",
         chart: "14-day chart",
         models: "Model mix",
         cacheHitRate: "Cache hit rate",
@@ -225,5 +274,5 @@ function formatClockFor(language, unixSeconds) {
   );
 }
 
-  window.CUW_STRINGS = { stringsFor, formatClockFor };
+  window.USAGE_STRINGS = { stringsFor, formatClockFor, PROVIDER_NAMES };
 })();

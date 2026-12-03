@@ -4,7 +4,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::provider::ProviderId;
+
 pub const FILE_NAME: &str = "settings.json";
+/// Directory under the platform config dir.
+pub const DIR_NAME: &str = "ai-usage-widget";
+/// Where the app kept its settings while it was called Claude Usage.
+pub const LEGACY_DIR_NAME: &str = "claude-usage-widget";
 
 /// Interface language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -15,7 +21,18 @@ pub enum Language {
     En,
 }
 
-/// Which number the tray icon and menu bar show.
+/// How the widget places one provider's cards next to another's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Layout {
+    /// Side by side, one column per provider.
+    #[default]
+    Columns,
+    /// One provider under the other, keeping the widget narrow.
+    Rows,
+}
+
+/// Which number each provider's tray icon and menu bar item show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum TrayMetric {
@@ -61,6 +78,42 @@ impl Default for Cards {
     }
 }
 
+/// Text put before each provider's number in the menu bar, e.g. `CC 41`.
+/// Empty shows the number alone. The Windows tray draws no text beside its
+/// icon, so there the providers are told apart by the colour strip instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrayPrefixes {
+    pub claude: String,
+    pub codex: String,
+}
+
+impl Default for TrayPrefixes {
+    fn default() -> Self {
+        Self {
+            claude: ProviderId::Claude.default_prefix().into(),
+            codex: ProviderId::Codex.default_prefix().into(),
+        }
+    }
+}
+
+impl TrayPrefixes {
+    pub fn get(&self, id: ProviderId) -> &str {
+        match id {
+            ProviderId::Claude => &self.claude,
+            ProviderId::Codex => &self.codex,
+        }
+    }
+}
+
+/// Longest prefix kept. The menu bar is shared with every other app, and on a
+/// laptop with a camera notch items past the notch are hidden.
+pub const MAX_PREFIX_CHARS: usize = 8;
+
+fn clean_prefix(text: &str) -> String {
+    text.trim().chars().take(MAX_PREFIX_CHARS).collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Currency {
@@ -83,10 +136,20 @@ impl Default for Currency {
 pub struct Settings {
     pub language: Language,
     pub tray_metric: TrayMetric,
+    /// Providers drawn in the widget.
+    #[serde(deserialize_with = "known_providers")]
+    pub widget_providers: Vec<ProviderId>,
+    /// Providers that get their own tray icon / menu bar item. Empty leaves a
+    /// single plain icon, so the menu stays reachable.
+    #[serde(deserialize_with = "known_providers")]
+    pub tray_providers: Vec<ProviderId>,
+    pub tray_prefixes: TrayPrefixes,
+    pub layout: Layout,
     pub cards: Cards,
     pub currency: Currency,
 
-    /// The transcript source cannot be turned off; the `/usage` one can.
+    /// Whether Claude's limits are read with `claude -p "/usage"`. Transcripts
+    /// are read whenever the provider is shown at all.
     pub usage_enabled: bool,
     /// Path to the `claude` executable. `None` means "search for it", which is
     /// what a standard install wants; naming one covers an install the search
@@ -117,6 +180,10 @@ impl Default for Settings {
         Self {
             language: Language::default(),
             tray_metric: TrayMetric::default(),
+            widget_providers: ProviderId::ALL.to_vec(),
+            tray_providers: ProviderId::ALL.to_vec(),
+            tray_prefixes: TrayPrefixes::default(),
+            layout: Layout::default(),
             cards: Cards::default(),
             currency: Currency::default(),
             usage_enabled: true,
@@ -178,8 +245,46 @@ impl Settings {
         std::fs::write(path, text)
     }
 
+    /// Reads settings from `path`, first copying them over from `legacy` when
+    /// only the old location has a file. The old file is left in place: the
+    /// previous build may still be installed and reading it.
+    ///
+    /// Returns whether a copy was made, so the caller can clean up what the old
+    /// name left registered with the OS.
+    pub fn load_or_migrate(path: &Path, legacy: Option<&Path>) -> (Self, bool) {
+        let migrated = match legacy {
+            Some(legacy) if !path.exists() && legacy.is_file() => {
+                let copied = path
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::copy(legacy, path));
+                match copied {
+                    Ok(_) => true,
+                    Err(error) => {
+                        eprintln!("[settings] could not migrate {}: {error}", legacy.display());
+                        false
+                    }
+                }
+            }
+            _ => false,
+        };
+        (Self::load(path), migrated)
+    }
+
+    /// Providers shown anywhere, in display order. Only these are read.
+    pub fn active_providers(&self) -> Vec<ProviderId> {
+        ProviderId::ALL
+            .into_iter()
+            .filter(|id| self.widget_providers.contains(id) || self.tray_providers.contains(id))
+            .collect()
+    }
+
     /// Clamps values that would make the app misbehave if hand-edited.
     pub fn sanitized(mut self) -> Self {
+        self.widget_providers = in_display_order(&self.widget_providers);
+        self.tray_providers = in_display_order(&self.tray_providers);
+        self.tray_prefixes.claude = clean_prefix(&self.tray_prefixes.claude);
+        self.tray_prefixes.codex = clean_prefix(&self.tray_prefixes.codex);
         self.usage_interval_seconds = self.usage_interval_seconds.max(MIN_USAGE_INTERVAL_SECONDS);
         self.transcript_interval_seconds = self
             .transcript_interval_seconds
@@ -201,11 +306,40 @@ impl Settings {
     }
 }
 
-/// `<config dir>/claude-usage-widget/settings.json`.
-///
+/// Drops provider names this build does not know. A newer build may add one,
+/// and failing on it would discard the whole file for a single entry.
+fn known_providers<'de, D>(deserializer: D) -> Result<Vec<ProviderId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect())
+}
+
+/// One of each, in `ProviderId::ALL` order, whatever a hand edit left.
+fn in_display_order(ids: &[ProviderId]) -> Vec<ProviderId> {
+    ProviderId::ALL
+        .into_iter()
+        .filter(|id| ids.contains(id))
+        .collect()
+}
+
+/// `<config dir>/ai-usage-widget/settings.json`.
+pub fn default_path() -> Option<PathBuf> {
+    Some(config_dir()?.join(DIR_NAME).join(FILE_NAME))
+}
+
+/// `<config dir>/claude-usage-widget/settings.json`, the pre-rename location.
+pub fn legacy_path() -> Option<PathBuf> {
+    Some(config_dir()?.join(LEGACY_DIR_NAME).join(FILE_NAME))
+}
+
 /// Tauri can resolve this too, but taking it from the environment keeps this
 /// module usable without an app handle, including in tests.
-pub fn default_path() -> Option<PathBuf> {
+fn config_dir() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
@@ -217,7 +351,7 @@ pub fn default_path() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
     }?;
-    Some(base.join("claude-usage-widget").join(FILE_NAME))
+    Some(base)
 }
 
 #[cfg(test)]
@@ -325,6 +459,97 @@ mod tests {
         std::fs::write(&path, r#"{"currency":{"code":"VND","vndRate":0}}"#).expect("write");
 
         assert_eq!(Settings::load(&path).currency.vnd_rate, 25_000.0);
+    }
+
+    #[test]
+    fn settings_from_before_the_rename_are_carried_over() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let legacy = dir.path().join(LEGACY_DIR_NAME).join(FILE_NAME);
+        let current = dir.path().join(DIR_NAME).join(FILE_NAME);
+        std::fs::create_dir_all(legacy.parent().unwrap()).expect("mkdir");
+        std::fs::write(&legacy, r#"{"opacity":0.42,"autostart":true}"#).expect("write");
+
+        let (settings, migrated) = Settings::load_or_migrate(&current, Some(&legacy));
+        assert!(migrated);
+        assert_eq!(settings.opacity, 0.42);
+        assert!(settings.autostart);
+        assert!(legacy.exists(), "the old build may still read it");
+        // A file written before providers existed shows both.
+        assert_eq!(settings.widget_providers, ProviderId::ALL.to_vec());
+    }
+
+    #[test]
+    fn an_existing_file_is_never_overwritten_by_the_old_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let legacy = dir.path().join("old.json");
+        let current = dir.path().join("new.json");
+        std::fs::write(&legacy, r#"{"opacity":0.3}"#).expect("write old");
+        std::fs::write(&current, r#"{"opacity":0.7}"#).expect("write new");
+
+        let (settings, migrated) = Settings::load_or_migrate(&current, Some(&legacy));
+        assert!(!migrated);
+        assert_eq!(settings.opacity, 0.7);
+    }
+
+    #[test]
+    fn provider_lists_are_deduplicated_into_display_order() {
+        let (_dir, path) = temp();
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(
+            &path,
+            r#"{"widgetProviders":["codex","claude","codex"],"trayProviders":[]}"#,
+        )
+        .expect("write");
+
+        let settings = Settings::load(&path);
+        assert_eq!(
+            settings.widget_providers,
+            vec![ProviderId::Claude, ProviderId::Codex]
+        );
+        assert!(settings.tray_providers.is_empty());
+        assert_eq!(settings.active_providers(), ProviderId::ALL.to_vec());
+    }
+
+    #[test]
+    fn a_provider_from_a_newer_build_does_not_discard_the_file() {
+        let (_dir, path) = temp();
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(
+            &path,
+            r#"{"opacity":0.5,"trayProviders":["gemini","codex"]}"#,
+        )
+        .expect("write");
+
+        let settings = Settings::load(&path);
+        assert_eq!(settings.opacity, 0.5);
+        assert_eq!(settings.tray_providers, vec![ProviderId::Codex]);
+    }
+
+    #[test]
+    fn prefixes_are_trimmed_and_kept_short() {
+        let (_dir, path) = temp();
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(
+            &path,
+            r#"{"trayPrefixes":{"claude":"  Claude  ","codex":"Codex-is-too-long"}}"#,
+        )
+        .expect("write");
+
+        let prefixes = Settings::load(&path).tray_prefixes;
+        assert_eq!(prefixes.claude, "Claude");
+        assert_eq!(prefixes.codex.chars().count(), MAX_PREFIX_CHARS);
+    }
+
+    /// Clearing one prefix must not bring back the default for the other.
+    #[test]
+    fn a_cleared_prefix_stays_empty() {
+        let (_dir, path) = temp();
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(&path, r#"{"trayPrefixes":{"claude":""}}"#).expect("write");
+
+        let prefixes = Settings::load(&path).tray_prefixes;
+        assert_eq!(prefixes.claude, "");
+        assert_eq!(prefixes.codex, "CX");
     }
 
     #[test]

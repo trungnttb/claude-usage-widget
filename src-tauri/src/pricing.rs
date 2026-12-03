@@ -77,6 +77,12 @@ pub struct TokenCounts {
     pub cache_write_1h: u64,
 }
 
+impl TokenCounts {
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write_5m + self.cache_write_1h
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cost {
     pub usd: f64,

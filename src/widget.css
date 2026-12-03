@@ -8,6 +8,8 @@
   --warn: #fbbf24;
   --danger: #f87171;
   --accent: #d97757;
+  /* Same colours the Windows tray strip uses to tell providers apart. */
+  --codex: #60a5fa;
   color-scheme: dark;
 }
 
@@ -37,7 +39,47 @@ body {
   backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+/* One provider per column, side by side; or stacked when set to rows. */
+#widget[data-layout="columns"] {
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.provider {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+}
+
+#widget[data-layout="columns"] .provider + .provider {
+  padding-left: 12px;
+  border-left: 1px solid rgb(255 255 255 / 8%);
+}
+
+#widget[data-layout="rows"] .provider + .provider {
+  padding-top: 12px;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+}
+
+.provider-name {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.provider[data-provider="claude"] .provider-name {
+  color: var(--accent);
+}
+
+.provider[data-provider="codex"] .provider-name {
+  color: var(--codex);
 }
 
 .card {
@@ -147,6 +189,10 @@ body {
 
 .chart-bar[data-today='true'] {
   background: var(--accent);
+}
+
+.provider[data-provider="codex"] .chart-bar[data-today='true'] {
+  background: var(--codex);
 }
 
 .small {

@@ -6,14 +6,14 @@
 //! repeats, so deduplication is not an optimization: without it every reported
 //! figure is roughly doubled.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use serde::Deserialize;
 
 use crate::pricing::{self, TokenCounts};
+use crate::tail::TailReader;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageRecord {
@@ -55,24 +55,13 @@ pub fn scan_dir(root: &Path) -> ScanResult {
     scanner.into_result()
 }
 
-/// Where reading of one transcript file stopped.
-#[derive(Debug, Default)]
-struct FileCursor {
-    /// Bytes already consumed, so the next pass seeks straight past them.
-    offset: u64,
-    /// Trailing bytes after the last newline. Claude Code appends to these
-    /// files while we read, so the final line is regularly incomplete; holding
-    /// it back and prepending it next pass is what keeps that record intact.
-    partial: Vec<u8>,
-}
-
 /// Reads a transcript directory repeatedly, parsing only appended bytes.
 ///
 /// A full pass over ~100 MB costs about 200 ms, which is too much to repeat on
 /// a few-second refresh; after the first pass this reads only what is new.
 pub struct Scanner {
     root: PathBuf,
-    cursors: HashMap<PathBuf, FileCursor>,
+    tail: TailReader,
     seen: HashSet<String>,
     records: Vec<UsageRecord>,
     duplicates_skipped: usize,
@@ -92,12 +81,17 @@ impl Scanner {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            cursors: HashMap::new(),
+            tail: TailReader::new(),
             seen: HashSet::new(),
             records: Vec::new(),
             duplicates_skipped: 0,
             malformed_lines: 0,
         }
+    }
+
+    /// True once the directory has been found and at least one file read.
+    pub fn has_data(&self) -> bool {
+        !self.tail.is_empty()
     }
 
     pub fn records(&self) -> &[UsageRecord] {
@@ -106,7 +100,7 @@ impl Scanner {
 
     pub fn into_result(self) -> ScanResult {
         ScanResult {
-            files_read: self.cursors.len(),
+            files_read: self.tail.file_count(),
             records: self.records,
             duplicates_skipped: self.duplicates_skipped,
             malformed_lines: self.malformed_lines,
@@ -115,57 +109,22 @@ impl Scanner {
 
     /// Reads whatever has been appended since the previous call.
     pub fn scan(&mut self) -> ScanDelta {
-        let mut delta = ScanDelta::default();
         let before = self.records.len();
+        let pass = self.tail.read(&self.root);
 
-        let mut files = Vec::new();
-        collect_jsonl(&self.root, &mut files);
-        let present: HashSet<PathBuf> = files.iter().cloned().collect();
-        self.cursors.retain(|path, _| present.contains(path));
-
-        for path in files {
-            let Ok(metadata) = fs::metadata(&path) else {
-                continue;
-            };
-            let size = metadata.len();
-            let cursor = self.cursors.entry(path.clone()).or_default();
-
-            // A file smaller than where we stopped was truncated or replaced,
-            // so anything remembered about it no longer describes its content.
-            if size < cursor.offset {
-                *cursor = FileCursor::default();
-                delta.files_restarted += 1;
-            }
-            if size == cursor.offset {
-                continue;
-            }
-
-            let Ok(appended) = read_from(&path, cursor.offset) else {
-                continue;
-            };
-            cursor.offset += appended.len() as u64;
-            delta.files_touched += 1;
-
-            let mut buffer = std::mem::take(&mut cursor.partial);
-            buffer.extend_from_slice(&appended);
-            let complete_upto = terminated_prefix(&buffer);
-            if complete_upto == 0 {
-                // Nothing usable yet; hold everything for the next pass.
-                cursor.partial = buffer;
-                continue;
-            }
-            cursor.partial = buffer[complete_upto..].to_vec();
-
-            let text = String::from_utf8_lossy(&buffer[..complete_upto]);
+        for chunk in &pass.chunks {
             let mut result = ScanResult::default();
-            read_lines(&text, &mut self.seen, &mut result);
+            read_lines(&chunk.text, &mut self.seen, &mut result);
             self.duplicates_skipped += result.duplicates_skipped;
             self.malformed_lines += result.malformed_lines;
             self.records.extend(result.records);
         }
 
-        delta.new_records = self.records.len() - before;
-        delta
+        ScanDelta {
+            new_records: self.records.len() - before,
+            files_touched: pass.files_touched,
+            files_restarted: pass.files_restarted,
+        }
     }
 
     /// Drops records older than `cutoff` (unix seconds) so a long-running
@@ -174,50 +133,6 @@ impl Scanner {
     pub fn prune_before(&mut self, cutoff: i64) {
         self.records
             .retain(|record| record.timestamp == 0 || record.timestamp >= cutoff);
-    }
-}
-
-/// How many bytes of `buffer` are safe to parse now.
-///
-/// Everything up to the last newline always is. The bytes after it are the
-/// awkward case: a transcript file whose writer has finished often has no
-/// trailing newline, and holding that tail back would lose one record per
-/// session permanently — but a file still being written ends mid-record, and
-/// parsing that would produce a bogus one. Valid JSON tells the two apart,
-/// because a half-written object does not parse.
-fn terminated_prefix(buffer: &[u8]) -> usize {
-    let after_newline = buffer
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |index| index + 1);
-
-    let tail = &buffer[after_newline..];
-    if !tail.is_empty() && serde_json::from_slice::<serde::de::IgnoredAny>(tail).is_ok() {
-        return buffer.len();
-    }
-    after_newline
-}
-
-fn read_from(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = fs::File::open(path)?;
-    file.seek(SeekFrom::Start(offset))?;
-    let mut buffer = Vec::new();
-    file.read_to_end(&mut buffer)?;
-    Ok(buffer)
-}
-
-fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_jsonl(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
-            out.push(path);
-        }
     }
 }
 
@@ -282,14 +197,14 @@ pub fn read_lines(text: &str, seen: &mut HashSet<String>, result: &mut ScanResul
     }
 }
 
-fn parse_rfc3339(value: &str) -> Option<i64> {
+pub fn parse_rfc3339(value: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|dt| dt.timestamp())
 }
 
 /// Transcript `cwd` values use the host separator, so both are accepted.
-fn project_name(cwd: &str) -> String {
+pub fn project_name(cwd: &str) -> String {
     cwd.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
@@ -362,6 +277,7 @@ impl Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn scan(text: &str) -> ScanResult {
         let mut result = ScanResult::default();
@@ -535,7 +451,7 @@ mod tests {
         fs::remove_file(&file).expect("remove");
 
         assert_eq!(scanner.scan(), ScanDelta::default());
-        assert!(scanner.cursors.is_empty());
+        assert!(!scanner.has_data());
     }
 
     #[test]

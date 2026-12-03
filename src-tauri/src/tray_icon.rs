@@ -100,8 +100,13 @@ fn glyph(character: char) -> Option<[u8; GLYPH_HEIGHT]> {
 /// The background stays transparent so the icon suits a light or dark taskbar
 /// without knowing which one it is on.
 pub fn render(text: &str, level: Level) -> Vec<u8> {
-    render_rows(&[(text, level)])
+    render_rows(&[(text, level)], None)
 }
+
+/// Height of the provider strip along the bottom edge, and the blank pixels
+/// kept between it and the text.
+const ACCENT_HEIGHT: usize = 3;
+const ACCENT_GAP: usize = 2;
 
 /// Renders one or two lines of text, each in its own colour.
 ///
@@ -109,7 +114,12 @@ pub fn render(text: &str, level: Level) -> Vec<u8> {
 /// stacked rather than placed side by side because a tray icon is square:
 /// side by side would halve the glyph size, stacked only halves the height,
 /// which the 5x7 font can still afford.
-pub fn render_rows(rows: &[(&str, Level)]) -> Vec<u8> {
+///
+/// `accent` draws a strip along the bottom edge in that colour, which is what
+/// tells two providers' icons apart. It is dropped when making room for it
+/// would cost the text a step of size: legible digits matter more, and the
+/// tooltip still names the provider.
+pub fn render_rows(rows: &[(&str, Level)], accent: Option<[u8; 3]>) -> Vec<u8> {
     let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
     let lines: Vec<(Vec<[u8; GLYPH_HEIGHT]>, Level)> = rows
         .iter()
@@ -129,14 +139,33 @@ pub fn render_rows(rows: &[(&str, Level)]) -> Vec<u8> {
     // between glyphs is measured separately and takes whatever is left over:
     // scaling it with the glyphs costs a whole step of size at three
     // characters, which is the difference between legible and not.
-    let vertical_room = (SIZE as usize).saturating_sub(LINE_GAP * (count - 1));
-    let scale = (SIZE as usize / (widest * GLYPH_WIDTH))
-        .min(vertical_room / (GLYPH_HEIGHT * count))
-        .max(1);
+    let fit = |height: usize| {
+        let vertical_room = height.saturating_sub(LINE_GAP * (count - 1));
+        (SIZE as usize / (widest * GLYPH_WIDTH))
+            .min(vertical_room / (GLYPH_HEIGHT * count))
+            .max(1)
+    };
+    let scale = fit(SIZE as usize);
+    let text_area = SIZE as usize - ACCENT_HEIGHT - ACCENT_GAP;
+    let accent = accent.filter(|_| fit(text_area) == scale);
+    let area = if accent.is_some() {
+        text_area
+    } else {
+        SIZE as usize
+    };
 
     let line_height = GLYPH_HEIGHT * scale;
     let block_height = line_height * count + LINE_GAP * (count - 1);
-    let mut top = (SIZE as usize).saturating_sub(block_height) / 2;
+    let mut top = area.saturating_sub(block_height) / 2;
+
+    if let Some([r, g, b]) = accent {
+        for y in SIZE as usize - ACCENT_HEIGHT..SIZE as usize {
+            for x in 0..SIZE as usize {
+                let offset = (y * SIZE as usize + x) * 4;
+                pixels[offset..offset + 4].copy_from_slice(&[r, g, b, 0xff]);
+            }
+        }
+    }
 
     for (glyphs, level) in &lines {
         draw_line(&mut pixels, glyphs, *level, scale, top);
@@ -334,11 +363,15 @@ mod tests {
             ("mot dong: 100", render("100", Level::Danger)),
             (
                 "hai dong: 71 tren, 27 duoi",
-                render_rows(&[("71", Level::Warn), ("27", Level::Ok)]),
+                render_rows(&[("71", Level::Warn), ("27", Level::Ok)], None),
             ),
             (
                 "hai dong: 100 tren, 8 duoi",
-                render_rows(&[("100", Level::Danger), ("8", Level::Ok)]),
+                render_rows(&[("100", Level::Danger), ("8", Level::Ok)], None),
+            ),
+            (
+                "mot dong co dai mau: 71",
+                render_rows(&[("71", Level::Warn)], Some([0x60, 0xa5, 0xfa])),
             ),
         ];
         for (text, pixels) in cases {
@@ -370,6 +403,33 @@ mod tests {
 
         // Corners fall outside the circle, so the badge reads as round.
         assert_eq!(pixels[3], 0);
+    }
+
+    fn row_is_lit(pixels: &[u8], y: usize) -> bool {
+        (0..SIZE as usize).all(|x| pixels[(y * SIZE as usize + x) * 4 + 3] > 0)
+    }
+
+    #[test]
+    fn a_single_figure_carries_the_provider_strip_at_full_size() {
+        let marked = render_rows(&[("100", Level::Ok)], Some([1, 2, 3]));
+        assert!(row_is_lit(&marked, SIZE as usize - 1));
+        let last = ((SIZE * SIZE - 1) * 4) as usize;
+        assert_eq!(&marked[last..last + 3], &[1, 2, 3]);
+
+        // The digits keep the size they have without a strip.
+        let plain = render("100", Level::Ok);
+        assert_eq!(
+            lit_pixels(&marked) - ACCENT_HEIGHT * SIZE as usize,
+            lit_pixels(&plain)
+        );
+    }
+
+    /// Two stacked figures already fill the height; a strip would shrink them.
+    #[test]
+    fn stacked_figures_give_up_the_strip_rather_than_their_size() {
+        let rows = [("71", Level::Warn), ("27", Level::Ok)];
+        let marked = render_rows(&rows, Some([1, 2, 3]));
+        assert_eq!(marked, render_rows(&rows, None));
     }
 
     #[test]
